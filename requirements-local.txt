@@ -1,0 +1,3 @@
+-r requirements.txt
+Pillow>=11,<14
+pywebpush>=2,<3

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="watch-token" content="{{ csrf }}">
+  <title>Listing Watch</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
+  <script src="{{ url_for('static', filename='watch.js') }}" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Listing Watch</a>
+    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#activity">Activity</a></nav>
+    <span class="local"><span aria-hidden="true"></span> Local workspace</span>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h1>Watch for the right listing.</h1><p>Set a target and a shipped budget. Keep the local watcher running to get desktop alerts after closing this tab.</p></div>
+      <button id="push" class="outline" type="button">Enable desktop notifications</button>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+    <div class="layout">
+      <section id="target" class="panel">
+        <div class="heading"><h2>New watch</h2><span class="pill live">Live eBay</span></div>
+        <form id="target-form">
+          <label>Keywords <input name="keywords" maxlength="100" placeholder="e.g. Haikyu Oikawa badge"></label>
+          <label class="upload">Reference photo <span>Optional if you entered keywords</span>
+            <input class="file-input" type="file" name="image" accept="image/jpeg,image/png,image/webp">
+            <span class="file-picker"><span>Choose photo</span><span id="file-name">No photo selected</span></span>
+          </label>
+          <div class="pair">
+            <label>Budget incl. shipping (USD) <input name="budget" type="number" min="0.01" max="1000000" step="0.01" value="35.00" required></label>
+            <label>Shipping ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="US ZIP code" required></label>
+          </div>
+          <div class="pair">
+            <label>Required version <input name="version" maxlength="100" placeholder="e.g. Concert Glitter"></label>
+            <label>Required completeness <input name="completeness" maxlength="100" placeholder="e.g. complete set"></label>
+          </div>
+          <label>Exclude phrases <input name="exclude" maxlength="2100" placeholder="e.g. empty box, replica"></label>
+          <div class="actions">
+            <button type="submit" id="preview-button">Preview matches</button>
+            <button type="button" id="watch-button" class="outline" disabled>Watch this item</button>
+          </div>
+        </form>
+      </section>
+      <aside class="sidebar">
+        <section class="panel">
+          <div class="heading"><h2>Try the alert flow</h2><span class="pill demo">Demo</span></div>
+          <p>Start a simulated watch, then close this tab within 15 seconds. The watcher introduces a match, an empty box, a duplicate, and an uncertain listing.</p>
+          <button type="button" id="demo-button" class="outline">Start close-tab demo</button>
+          <p class="small">The demo uses example records and needs no eBay credentials.</p>
+        </section>
+        <section class="panel">
+          <div class="heading"><h2>eBay connection</h2><span class="pill" id="connection">Disconnected</span></div>
+          <details id="connection-settings">
+            <summary>Connect Production credentials</summary>
+            <form id="connection-form" autocomplete="off">
+              <label>App ID <input type="password" name="id" autocomplete="off" required></label>
+              <label>Cert ID <input type="password" name="secret" autocomplete="off" required></label>
+              <button type="submit" class="outline">Connect eBay</button>
+            </form>
+          </details>
+          <p class="small">Credentials are kept in memory until the local server stops.</p>
+        </section>
+      </aside>
+    </div>
+    <section id="preview" class="panel" hidden>
+      <div class="heading"><h2>Preview matches</h2><span class="pill live">Live eBay</span></div>
+      <div class="results" id="preview-results"></div>
+    </section>
+    <section id="activity" class="panel">
+      <div class="heading"><h2>Watch activity</h2><span id="watch-count" class="pill">0 active</span></div>
+      <div id="watches"></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Listing</th><th scope="col">Decision</th><th scope="col">Listed</th><th scope="col">Detected</th><th scope="col">Push accepted</th><th scope="col">Shown</th></tr></thead>
+          <tbody id="activity-results"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="comparison" class="panel" hidden>
+      <div class="heading"><h2>Demo comparison</h2><span class="pill demo">Simulated cohort</span></div>
+      <p id="comparison-summary"></p>
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Listing</th><th scope="col">Expected</th><th scope="col">Title keywords</th><th scope="col">Watch decision</th></tr></thead>
+        <tbody id="comparison-results"></tbody>
+      </table></div>
+    </section>
+  </main>
+</body>
+</html>
