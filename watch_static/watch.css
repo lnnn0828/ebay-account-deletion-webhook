@@ -15,8 +15,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .brand { font-size: 1.2rem; font-weight: 750; letter-spacing: -.025em; text-decoration: none; color: var(--ink); }
 nav { display: flex; gap: 20px; }
 nav a { color: var(--muted); text-decoration: none; font-size: .94rem; }
-.local { margin-left: auto; color: var(--muted); font-size: .86rem; }
-.local span { display: inline-block; width: 8px; height: 8px; background: #36a478; border-radius: 50%; margin-right: 5px; }
 main { width: min(1100px, calc(100% - 44px)); margin: 36px auto 56px; }
 .intro { display: flex; justify-content: space-between; gap: 24px; align-items: center; margin-bottom: 10px; }
 h1 { margin: 0 0 9px; font-size: clamp(2rem, 4vw, 3.2rem); letter-spacing: -.055em; line-height: 1.09; }
@@ -26,7 +24,6 @@ p { color: var(--muted); line-height: 1.55; }
 #message { margin: 0 0 13px; min-height: 1.45em; }
 #message.error { color: #9a2924; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(270px, 1fr); gap: 18px; align-items: start; }
-.sidebar { display: grid; gap: 18px; }
 .panel { padding: 22px; border-radius: 13px; background: white; border: 1px solid var(--line); min-width: 0; }
 main > .panel { margin-top: 18px; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
@@ -37,7 +34,7 @@ main > .panel { margin-top: 18px; }
 form { display: grid; gap: 13px; }
 label { display: grid; gap: 6px; font-size: .92rem; font-weight: 650; }
 label span, .small { font-size: .86rem; font-weight: 400; color: var(--muted); }
-input { width: 100%; min-width: 0; min-height: 41px; border: 1px solid #c9d7ce; border-radius: 7px; padding: 8px 10px; color: var(--ink); background: white; font: inherit; font-weight: 400; }
+input, select { width: 100%; min-width: 0; min-height: 41px; border: 1px solid #c9d7ce; border-radius: 7px; padding: 8px 10px; color: var(--ink); background: white; font: inherit; font-weight: 400; }
 input::placeholder { color: #65786f; }
 .upload { position: relative; padding: 10px 11px; background: #f4f8f5; border: 1px dashed #b8cfc0; border-radius: 8px; cursor: pointer; }
 .file-input { position: absolute; width: 1px; height: 1px; min-height: 0; opacity: 0; padding: 0; }
@@ -51,20 +48,18 @@ button.outline { background: white; color: var(--accent); }
 button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
 button:disabled { opacity: .54; cursor: default; }
 :focus-visible { outline: 2px solid #299574; outline-offset: 3px; }
-summary { cursor: pointer; color: var(--accent); font-weight: 650; font-size: .94rem; }
-details form { margin-top: 12px; }
-.sidebar p:last-child { margin-bottom: 0; }
 .results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px,100%), 1fr)); gap: 12px; }
 .result { padding: 13px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; align-content: start; }
 .result h3, .result p { margin: 0; }
 .result h3 { font-size: 1rem; }
 .result img { width: 100%; height: 125px; object-fit: contain; background: #f3f5f2; border-radius: 5px; }
 .result .pill { justify-self: start; }
-.watch-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
-.watch-row .meta { flex: 1; }
+.watch-row { display: grid; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.watch-controls { display: flex; align-items: center; gap: 10px; }
+.watch-controls select { width: auto; max-width: 100%; font-size: .92rem; }
 .watch-row small { display: block; color: var(--muted); margin-top: 3px; }
 .table-scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; min-width: 680px; }
+table { border-collapse: collapse; width: 100%; min-width: 480px; }
 th, td { text-align: left; vertical-align: top; padding: 10px 8px; font-size: .9rem; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); }
 td small { display: block; margin-top: 3px; color: var(--muted); }
@@ -78,6 +73,5 @@ time { white-space: nowrap; }
   .panel { padding: 15px; }
   .top { padding-inline: 12px; gap: 13px; }
   nav { gap: 11px; }
-  .local { display: none; }
   .pair { grid-template-columns: 1fr; }
 }

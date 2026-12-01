@@ -3,7 +3,7 @@
 import base64
 import html
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from threading import Lock
@@ -155,12 +155,19 @@ class BrowseError(RuntimeError):
     pass
 
 
+class BrowsePaused(BrowseError):
+    def __init__(self, retry_at):
+        super().__init__("eBay checks are temporarily paused. They will resume automatically.")
+        self.retry_at = retry_at
+
+
 class Browse:
-    def __init__(self):
+    def __init__(self, call_budget=None):
         self.credentials = None
         self.token = None
         self.token_until = 0
         self.lock = Lock()
+        self.call_budget = call_budget
 
     def connect(self, app_id, secret):
         with self.lock:
@@ -177,10 +184,12 @@ class Browse:
             credentials = self.credentials
             expired = monotonic() >= self.token_until
         if credentials is None:
-            raise BrowseError("Connect Production credentials to use Live eBay.")
+            raise BrowseError("eBay search is currently unavailable.")
         if expired:
             self.connect(*credentials)
         context = quote(f'country=US,zip={target["zip"]}', safe="")
+        if self.call_budget:
+            self.call_budget.reserve()
         try:
             response = requests.request(
                 method, f"{API}/buy/browse/v1/{path}",
@@ -190,10 +199,17 @@ class Browse:
                 timeout=12, allow_redirects=False, **options,
             )
             if response.status_code != 200:
+                if response.status_code == 429:
+                    retry_after = response.headers.get("Retry-After", "")
+                    seconds = int(retry_after) if retry_after.isascii() and retry_after.isdigit() and len(retry_after) <= 9 else 3600
+                    retry_at = datetime.now(timezone.utc) + timedelta(seconds=max(60, seconds))
+                    if self.call_budget:
+                        self.call_budget.pause(retry_at)
+                    raise BrowsePaused(retry_at)
                 if response.status_code == 401:
                     with self.lock:
                         self.token_until = 0
-                raise BrowseError(f"eBay Browse returned HTTP {response.status_code} ({path.split('/')[0]}).")
+                raise BrowseError("eBay could not complete this search. Please try again later.")
             return response.json()
         except (requests.RequestException, ValueError):
             raise BrowseError("Could not read the eBay Browse response.") from None

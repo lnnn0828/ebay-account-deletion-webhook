@@ -1,13 +1,16 @@
 """Run the shopping assistant and its polling worker on this computer."""
 
+import argparse
 import base64
 import json
 import logging
+import os
 import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from getpass import getpass
 from pathlib import Path
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
@@ -19,11 +22,13 @@ from flask import Flask, abort, jsonify, render_template, request
 from PIL import Image
 from pywebpush import WebPushException, webpush
 
-from watch_matching import (Browse, BrowseError, amount, assess, close_image, demo_items,
+from watch_matching import (Browse, BrowseError, BrowsePaused, amount, assess, close_image, demo_items,
                             demo_target, jpeg_image, now, published_after, words)
 
 PORT = 8765
 POLL_SECONDS = 120
+POLL_OPTIONS = {30: "30 seconds", 60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes"}
+DAILY_BROWSE_BUDGET = 4_500
 DEMO_INTERVAL = 6
 DEMO_DELAY = 15
 MAX_DETAIL_LOOKUPS = 3
@@ -32,11 +37,49 @@ PUSH_HOSTS = ("fcm.googleapis.com", "notify.windows.com", "push.services.mozilla
 LOGGER = logging.getLogger(__name__)
 
 
+def poll_seconds(value):
+    try:
+        interval = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("Select a valid check interval.") from None
+    if str(interval) != str(value) or interval not in POLL_OPTIONS:
+        raise ValueError("Select a valid check interval.")
+    return interval
+
+
+class BrowseBudget:
+    def __init__(self, open_db, limit=DAILY_BROWSE_BUDGET):
+        self.open_db = open_db
+        self.limit = limit
+        self.lock = Lock()
+
+    def reserve(self):
+        current = datetime.now(timezone.utc)
+        cutoff = (current - timedelta(days=1)).isoformat()
+        with self.lock, self.open_db() as db:
+            state = db.execute("SELECT paused_until FROM browse_pause WHERE id = 1").fetchone()
+            if state and (paused_until := datetime.fromisoformat(state[0])) > current:
+                raise BrowsePaused(paused_until)
+            count, earliest = db.execute(
+                "SELECT count(*), min(requested_at) FROM browse_requests WHERE requested_at > ?", (cutoff,),
+            ).fetchone()
+            if count >= self.limit:
+                raise BrowsePaused(datetime.fromisoformat(earliest) + timedelta(days=1))
+            db.execute("DELETE FROM browse_requests WHERE requested_at <= ?", (cutoff,))
+            db.execute("INSERT INTO browse_requests VALUES (?)", (current.isoformat(),))
+
+    def pause(self, until):
+        with self.lock, self.open_db() as db:
+            db.execute("""INSERT INTO browse_pause VALUES (1, ?)
+                          ON CONFLICT(id) DO UPDATE SET paused_until = max(paused_until, excluded.paused_until)""",
+                       (until.isoformat(),))
+
+
 class Watcher:
     def __init__(self, folder, browse=None, transport=webpush):
         self.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
-        self.browse = browse if browse is not None else Browse()
+        self.browse = browse if browse is not None else Browse(BrowseBudget(self.db))
         self.transport = transport
         self.write_lock = Lock()
         self.tick_lock = Lock()
@@ -68,6 +111,9 @@ class Watcher:
                 );
                 CREATE TABLE IF NOT EXISTS live_alerts (item_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS subscription (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT);
+                CREATE TABLE IF NOT EXISTS browse_requests (requested_at TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS browse_requests_time ON browse_requests (requested_at);
+                CREATE TABLE IF NOT EXISTS browse_pause (id INTEGER PRIMARY KEY CHECK (id = 1), paused_until TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -128,7 +174,7 @@ class Watcher:
             started = now()
             if mode == "Live":
                 existing = self.browse.search(target, image)
-                first_at = datetime.now(timezone.utc) + timedelta(seconds=POLL_SECONDS)
+                first_at = datetime.now(timezone.utc) + timedelta(seconds=target.get("poll_seconds", POLL_SECONDS))
             else:
                 existing = [dict(demo_items()[0], listed=started)]
                 first_at = datetime.now(timezone.utc) + timedelta(seconds=DEMO_DELAY)
@@ -142,6 +188,18 @@ class Watcher:
                     self.record(db, watch_id, item, ("Existing", ["Seen before monitoring began."],
                                                      None, assess(target, item)[3]), started)
         return watch_id
+
+    def change_interval(self, watch_id, interval):
+        with self.write_lock, self.db() as db:
+            row = db.execute("SELECT target FROM watches WHERE id = ? AND active = 1 AND mode = 'Live'",
+                             (watch_id,)).fetchone()
+            if row is None:
+                raise ValueError("This watch is no longer active.")
+            target = json.loads(row["target"])
+            target["poll_seconds"] = interval
+            next_at = datetime.now(timezone.utc) + timedelta(seconds=interval)
+            db.execute("UPDATE watches SET target = ?, next_at = ? WHERE id = ?",
+                       (json.dumps(target), next_at.isoformat(), watch_id))
 
     def record(self, db, watch_id, item, assessment, detected):
         report = self.report(item, assessment)
@@ -227,6 +285,8 @@ class Watcher:
                 detailed += 1
                 try:
                     item = self.browse.enrich(target, item)
+                except BrowsePaused:
+                    raise
                 except BrowseError as error:
                     deferred_error = error
                     continue
@@ -252,35 +312,41 @@ class Watcher:
             for watch in watches:
                 target = json.loads(watch["target"])
                 error = None
-                delay = DEMO_INTERVAL if watch["mode"] == "Demo" else POLL_SECONDS
+                delay = DEMO_INTERVAL if watch["mode"] == "Demo" else target.get("poll_seconds", POLL_SECONDS)
+                retry_at = None
                 try:
                     if watch["mode"] == "Demo":
                         self.run_demo(watch, target)
                     else:
                         self.scan(watch, target)
+                except BrowsePaused as issue:
+                    error, retry_at = str(issue), issue.retry_at
                 except BrowseError as issue:
                     error = str(issue)
                 except Exception:
                     LOGGER.exception("Watch cycle failed.")
-                    error = "The last check failed. See the local server log."
+                    error = "The last check failed. The watch will try again."
                 finally:
                     next_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+                    if retry_at:
+                        next_at = max(retry_at, next_at)
                     with self.db() as db:
-                        db.execute("UPDATE watches SET next_at = ?, error = ? WHERE id = ?",
-                                   (next_at.isoformat(), error, watch["id"]))
+                        db.execute("UPDATE watches SET next_at = ?, error = ? WHERE id = ? AND next_at = ?",
+                                   (next_at.isoformat(), error, watch["id"], watch["next_at"]))
 
     def run(self):
         while not self.stopping.wait(1):
             self.tick()
 
-    def status(self):
+    def status(self, developer=False):
         with self.db() as db:
             watches = db.execute("""SELECT id, mode, target, active, started, next_at, step, error
-                                    FROM watches ORDER BY id DESC LIMIT 30""").fetchall()
+                                    FROM watches WHERE mode = 'Live' OR ?
+                                    ORDER BY id DESC LIMIT 30""", (developer,)).fetchall()
             results = db.execute("""SELECT r.watch_id, r.item, r.detected, r.sent, r.shown, r.push_status, w.mode
                                      FROM results r JOIN watches w ON w.id = r.watch_id
-                                     WHERE r.decision != 'Existing' OR w.mode = 'Demo'
-                                     ORDER BY r.detected DESC LIMIT 200""").fetchall()
+                                     WHERE (w.mode = 'Live' AND r.decision IN ('Match', 'Needs review')) OR ?
+                                     ORDER BY r.detected DESC LIMIT 200""", (developer,)).fetchall()
         return {"connected": bool(self.browse.credentials), "subscribed": bool(self.subscription()),
                 "watches": [{**dict(row), "target": json.loads(row["target"])} for row in watches],
                 "results": [{**dict(row), "item": json.loads(row["item"])} for row in results]}
@@ -309,10 +375,11 @@ def target_from_form(form, file):
             raise ValueError("Choose a readable JPEG, PNG, or WebP image.") from None
     return {"keywords": keywords, "budget": str(budget), "version": version,
             "completeness": completeness, "zip": postal, "exclude": exclusions,
-            "has_image": image is not None}, image
+            "has_image": image is not None,
+            "poll_seconds": poll_seconds(form.get("poll_seconds", str(POLL_SECONDS)))}, image
 
 
-def create_local_app(watcher):
+def create_local_app(watcher, *, developer=False):
     app = Flask(__name__, template_folder="watch_templates", static_folder="watch_static")
     app.config.update(MAX_CONTENT_LENGTH=6_000_000, TRUSTED_HOSTS=["localhost", "127.0.0.1"],
                       TEMPLATES_AUTO_RELOAD=True)
@@ -338,9 +405,15 @@ def create_local_app(watcher):
     def expected_error(error):
         return jsonify(error=str(error)), 400
 
+    @app.errorhandler(BrowsePaused)
+    def paused(error):
+        return jsonify(error=str(error)), 429
+
     @app.get("/")
     def home():
-        return render_template("index.html", csrf=csrf)
+        page = render_template("index.html", csrf=csrf, intervals=POLL_OPTIONS, default_interval=POLL_SECONDS,
+                               browse_budget=DAILY_BROWSE_BUDGET)
+        return page, {"Cache-Control": "no-store"}
 
     @app.get("/service-worker.js")
     def service_worker():
@@ -350,24 +423,17 @@ def create_local_app(watcher):
 
     @app.get("/demo/listing")
     def demo_listing():
+        if not developer:
+            abort(404)
         return render_template("demo_listing.html")
 
     @app.get("/api/status")
     def status():
-        return jsonify(watcher.status())
+        return jsonify(watcher.status(developer=developer and request.args.get("debug") == "1"))
 
     @app.get("/api/push-key")
     def push_key():
         return jsonify(key=watcher.public_key)
-
-    @app.post("/api/connect")
-    def connect():
-        data = request.get_json()
-        app_id, secret = data.get("id", "").strip(), data.get("secret", "").strip()
-        if not app_id or not secret:
-            raise ValueError("Enter both eBay Production credentials.")
-        watcher.browse.connect(app_id, secret)
-        return jsonify(connected=True)
 
     @app.post("/api/subscribe")
     def subscribe():
@@ -405,7 +471,14 @@ def create_local_app(watcher):
 
     @app.post("/api/demo")
     def start_demo():
+        if not developer:
+            abort(404)
         return jsonify(id=watcher.create("Demo", demo_target()), seconds=DEMO_DELAY)
+
+    @app.post("/api/watch/<int:watch_id>/interval")
+    def change_interval(watch_id):
+        watcher.change_interval(watch_id, poll_seconds(request.get_json().get("poll_seconds")))
+        return "", 204
 
     @app.post("/api/watch/<int:watch_id>/stop")
     def stop_watch(watch_id):
@@ -417,11 +490,28 @@ def create_local_app(watcher):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--connect", action="store_true", help="Enter eBay credentials in the terminal.")
+    parser.add_argument("--developer", action="store_true", help="Enable local development endpoints.")
+    options = parser.parse_args()
     watch = Watcher(Path(__file__).resolve().parent / ".watch-local")
+    app_id = os.environ.pop("EBAY_CLIENT_ID", "")
+    secret = os.environ.pop("EBAY_CLIENT_SECRET", "")
+    if options.connect:
+        app_id = getpass("eBay Production App ID: ").strip()
+        secret = getpass("eBay Production Cert ID: ").strip()
+    if app_id and secret:
+        try:
+            watch.browse.connect(app_id, secret)
+        except BrowseError as error:
+            parser.exit(1, f"{error}\n")
+    del app_id, secret
     worker = Thread(target=watch.run, daemon=True, name="ebay-watch")
     worker.start()
     try:
-        create_local_app(watch).run(host="127.0.0.1", port=PORT, threaded=True, use_reloader=False)
+        create_local_app(watch, developer=options.developer).run(
+            host="127.0.0.1", port=PORT, threaded=True, use_reloader=False,
+        )
     finally:
         watch.stopping.set()
 

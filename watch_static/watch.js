@@ -3,9 +3,27 @@ const csrf = select('meta[name="watch-token"]').content;
 const target = select("#target-form");
 const watchButton = select("#watch-button");
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const countFormat = new Intl.NumberFormat("en-US");
+const browseBudget = Number(target.dataset.browseBudget);
 let previewCurrent = false;
 let targetRevision = 0;
 let stateSignature = "";
+
+function intervalEstimate(seconds, keywords, hasImage) {
+  const checks = Math.floor(86400 / seconds);
+  const usesKeywords = /[\p{L}\p{N}]/u.test(keywords);
+  const searchRequests = checks * (usesKeywords && hasImage ? 2 : 1);
+  const estimate = `About ${countFormat.format(checks)} checks and ${countFormat.format(searchRequests)} search requests per day if this watch runs all day.`;
+  const quota = searchRequests >= browseBudget ? " Searches alone could reach the app's limit." : "";
+  return estimate + quota;
+}
+
+function updateIntervalEstimate() {
+  select("#interval-estimate").textContent = intervalEstimate(
+    Number(target.elements.poll_seconds.value), target.elements.keywords.value,
+    Boolean(target.elements.image.files.length),
+  );
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -91,46 +109,17 @@ function renderPreview(items) {
     const title = node("h3");
     title.append(listingTitle(item));
     card.append(title, pill(item.decision));
-    let cost = item.total !== null ? `${currency.format(item.total)} shipped` : "Shipped total unknown";
-    card.append(node("p", `${cost} · ${item.source}`, "small"),
-      node("p", `Title keywords: ${item.baseline ? "Match" : "No match"}`, "small"),
-      node("p", item.reasons.join(" "), "small"));
+    const cost = item.total !== null ? `${currency.format(item.total)} shipped` : "Shipped total unknown";
+    card.append(node("p", cost, "small"), node("p", item.reasons.join(" "), "small"));
     result.append(card);
   }
   select("#preview").hidden = false;
-}
-
-function renderComparison(status) {
-  const current = status.watches.find((watch) => watch.mode === "Demo");
-  const cohort = status.results.filter((row) => row.watch_id === current?.id && row.item.truth !== "Existing");
-  select("#comparison").hidden = !cohort.length;
-  if (!cohort.length) return;
-  const table = select("#comparison-results");
-  table.replaceChildren();
-  let misses = 0;
-  let falseAlerts = 0;
-  let watchMisses = 0;
-  let watchFalseAlerts = 0;
-  for (const { item } of cohort) {
-    const expected = item.truth === "Match";
-    if (expected && !item.baseline) misses++;
-    if (!expected && item.baseline) falseAlerts++;
-    if (expected && item.decision !== "Match") watchMisses++;
-    if (!expected && item.decision === "Match") watchFalseAlerts++;
-    const row = node("tr");
-    row.append(node("td", item.title), node("td", item.truth),
-      node("td", item.baseline ? "Match" : "Miss"), node("td", item.decision));
-    table.append(row);
-  }
-  select("#comparison-summary").textContent = `Title keywords: ${misses} missed, ${falseAlerts} false alerts. Watch rules: ${watchMisses} missed, ${watchFalseAlerts} false alerts. Counts are for the same unique new listings.`;
 }
 
 function renderStatus(status) {
   const signature = JSON.stringify(status);
   if (signature === stateSignature) return;
   stateSignature = signature;
-  select("#connection").textContent = status.connected ? "Connected" : "Disconnected";
-  select("#connection").classList.toggle("live", status.connected);
   select("#push").textContent = status.subscribed && window.Notification?.permission === "granted"
     ? "Desktop notifications enabled" : "Enable desktop notifications";
   const active = status.watches.filter((watch) => watch.active).length;
@@ -141,40 +130,68 @@ function renderStatus(status) {
   for (const watch of status.watches) {
     const row = node("div", undefined, "watch-row");
     const title = node("div", undefined, "meta");
-    const stage = watch.active ? (watch.mode === "Demo" ? `Step ${watch.step} of 4` : "Checking every two minutes")
-      : (watch.step === 4 ? "Completed" : "Stopped");
+    const next = new Date(watch.next_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    const stage = watch.active ? `Next check around ${next}` : "Stopped";
     title.append(node("strong", watch.target.keywords || "Reference photo"),
-      node("small", watch.error ? `${stage} · ${watch.error}` : stage));
-    row.append(pill(watch.mode), title);
+      node("small", watch.active && watch.error ? `${watch.error} ${stage}.` : stage));
+    row.append(title);
     if (watch.active) {
+      const interval = target.elements.poll_seconds.cloneNode(true);
+      const saved = String(watch.target.poll_seconds ?? 120);
+      interval.value = saved;
+      interval.setAttribute("aria-label", `Check interval for ${watch.target.keywords || "reference photo"}`);
+      const estimate = node("small", intervalEstimate(Number(saved), watch.target.keywords, watch.target.has_image));
+      estimate.id = `watch-estimate-${watch.id}`;
+      interval.setAttribute("aria-describedby", estimate.id);
+      interval.addEventListener("change", async () => {
+        interval.disabled = true;
+        try {
+          await api(`/api/watch/${watch.id}/interval`, { poll_seconds: Number(interval.value) });
+          say("Check interval updated.");
+          await refresh();
+        } catch (error) {
+          interval.value = saved;
+          say(error.message, true);
+        } finally {
+          interval.disabled = false;
+        }
+      });
       const stop = node("button", "Stop", "outline");
       stop.addEventListener("click", () => run(stop, async () => {
         await api(`/api/watch/${watch.id}/stop`, {});
         await refresh();
       }));
-      row.append(stop);
+      const controls = node("div", undefined, "watch-controls");
+      controls.append(interval, stop);
+      row.append(controls, estimate);
     }
     watches.append(row);
   }
   const table = select("#activity-results");
   table.replaceChildren();
-  for (const { item, mode, detected, sent, shown, push_status } of status.results) {
+  select("#activity-table").hidden = !status.results.length;
+  select("#activity-empty").hidden = Boolean(status.results.length);
+  for (const { item, detected, sent, shown, push_status } of status.results) {
     const row = node("tr");
     const listing = node("td");
-    listing.append(listingTitle(item), node("small", mode));
+    listing.append(listingTitle(item));
+    if (item.total !== null) listing.append(node("small", `${currency.format(item.total)} shipped`));
     const decision = node("td");
-    decision.append(pill(item.decision), node("small", [item.reasons.join(" "), push_status].filter(Boolean).join(" ")));
-    row.append(listing, decision, timeCell(item.listed), timeCell(detected), timeCell(sent), timeCell(shown));
+    decision.append(pill(item.decision), node("small", item.reasons.join(" ")));
+    const alert = item.decision !== "Match" ? "No alert" : shown ? "Shown" : sent ? "Sent"
+      : push_status === "Sending" ? "Sending…" : push_status?.startsWith("Already") ? "Already sent" : "Not delivered";
+    row.append(listing, decision, timeCell(detected), node("td", alert));
     table.append(row);
   }
-  renderComparison(status);
 }
 
 async function refresh() {
   renderStatus(await api("/api/status"));
 }
 
-target.addEventListener("input", () => {
+target.addEventListener("input", (event) => {
+  updateIntervalEstimate();
+  if (event.target.name === "poll_seconds") return;
   targetRevision++;
   previewCurrent = false;
   watchButton.disabled = true;
@@ -183,7 +200,10 @@ target.addEventListener("input", () => {
 
 target.elements.image.addEventListener("change", () => {
   select("#file-name").textContent = target.elements.image.files[0]?.name || "No photo selected";
+  updateIntervalEstimate();
 });
+
+target.elements.poll_seconds.addEventListener("change", updateIntervalEstimate);
 
 target.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -199,7 +219,8 @@ target.addEventListener("submit", (event) => {
     renderPreview(result.items);
     previewCurrent = true;
     watchButton.disabled = false;
-    say(`${result.items.length} listings returned. Only confirmed new matches can trigger an alert.`);
+    const count = result.items.length;
+    say(`${count} ${count === 1 ? "listing" : "listings"} returned. Only confirmed new matches can trigger an alert.`);
   });
 });
 
@@ -211,28 +232,6 @@ watchButton.addEventListener("click", () => {
     previewCurrent = false;
     say("Watch started. You can close this tab now.");
     await refresh();
-  });
-});
-
-select("#demo-button").addEventListener("click", (event) => run(event.currentTarget, async () => {
-  const result = await api("/api/demo", {});
-  say(`Demo started. Close this tab within ${result.seconds} seconds. Click the desktop notification to return via the sample listing.`);
-  await refresh();
-}));
-
-select("#connection-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  run(form.querySelector("button"), async () => {
-    const formData = new FormData(form);
-    try {
-      await api("/api/connect", Object.fromEntries(formData));
-      say("Connected to eBay Production.");
-      select("#connection-settings").open = false;
-      await refresh();
-    } finally {
-      form.reset();
-    }
   });
 });
 
@@ -253,12 +252,20 @@ select("#push").addEventListener("click", (event) => run(event.currentTarget, as
     subscription = null;
   }
   if (!subscription) {
-    subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decoded });
+    try {
+      subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decoded });
+    } catch (error) {
+      if (error.name === "AbortError" || error.message.includes("push service")) {
+        throw new Error("Desktop notifications are unavailable here. Open Listing Watch in Edge or Chrome to enable them.");
+      }
+      throw error;
+    }
   }
   await api("/api/subscribe", subscription.toJSON());
   say("Desktop notifications enabled. Keep the browser and this local server running.");
   await refresh();
 }));
 
+updateIntervalEstimate();
 refresh().catch((error) => say(error.message, true));
 window.setInterval(() => refresh().catch(() => {}), 2500);

@@ -55,20 +55,29 @@ From the VS Code PowerShell terminal, install the additional local dependencies 
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
-.\.venv\Scripts\python.exe watch_local.py
+.\.venv\Scripts\python.exe watch_local.py --connect
 ```
 
 Open [Listing Watch](http://127.0.0.1:8765/) in Edge or Chrome. Select **Enable desktop notifications** and allow the browser prompt. Keep the Python process, browser, computer, and internet connection running. Windows notification settings and Do Not Disturb determine whether a received notification appears as a banner. There is no paid hosting or external AI dependency.
 
-For a live watch, open **Connect Production credentials** and enter the eBay Production App ID and Cert ID in the local form. Credentials stay in server memory and must be entered again after a restart. Add a US shipping ZIP code, a shipped budget, keywords or a reference photo, and any exact version, completeness, or exclusion phrases. Select **Preview matches** before **Watch this item**. Image searches send the resized reference photo to eBay. Watches and upload data live in the ignored `.watch-local/` folder. Stop watches from **Watch activity**.
+Enter the eBay Production App ID and Cert ID at the hidden terminal prompts. The server also accepts `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` from its launch environment when started without `--connect`. Credentials stay in server memory. Add a US shipping ZIP code, a shipped budget, keywords or a reference photo, and any exact version, completeness, or exclusion phrases. Select **Preview matches** before **Watch this item**. Image searches send the resized reference photo to eBay. Watches and upload data live in the ignored `.watch-local/` folder. Change the interval or stop a watch from **Your watches**.
 
-The watcher saves a baseline and polls eBay about every two minutes, checking up to 50 results per search path and inspecting details for up to three eligible new listings per watch per poll. It supports two live watches and one demo at a time. It uses eBay title and description search, eBay image search, a conservative local photo comparison, and explicit text and budget rules. Version and completeness phrases must appear as supporting listing text when specified. Image-only candidates with ambiguous photos go to **Needs review**. The shipped total excludes taxes, and photo similarity and seller descriptions are evidence rather than guarantees. A notification opens the specific eBay listing. Each live listing ID can be submitted for push once on this device. Failed deliveries appear in activity, where they are not automatically retried to avoid duplicate alerts after ambiguous push failures. **Push accepted** is the provider acceptance time. **Shown** is the time the browser confirms its notification API completed.
+The default check interval is two minutes. Each watch can also use 30 seconds, one minute, five minutes, or ten minutes. Changing the interval keeps the existing baseline and deduplication records. The next check is scheduled after the preceding scan completes. The local server counts Browse requests for searches and details against a rolling budget of 4,500 calls per 24 hours and pauses when eBay returns HTTP 429. Other clients using the same eBay keyset may consume additional quota. Watches and previews share this local budget.
+
+Each check examines up to 50 results per search path and inspects details for up to three eligible new listings per watch. The local app supports two live watches at a time and uses eBay title and description search, eBay image search, a conservative local photo comparison, and explicit text and budget rules. Version and completeness phrases must appear as supporting listing text when specified. Ambiguous candidates go to **Needs review**. The shipped total excludes taxes. Desktop alerts open the corresponding eBay listing, and each live listing ID can be submitted for push once on this device. **Watch activity** shows new matches, listings that need review, and alert status.
 
 ### Closed-tab demo and comparison
 
-Enable desktop notifications, then select **Start close-tab demo** and close the project tab within 15 seconds. Wait about 35 seconds in total for the sequence. One desktop alert should arrive for the simulated $30 shipped Tooru Oikawa Concert Glitter badge match. Click it to open a clearly labeled sample listing. The empty box, repeated listing ID, and uncertain item should produce no alert. Reopen Listing Watch to see all decisions and timestamps. The uncertain case explains that the version and shipping could not be confirmed.
+The normal website shows live watches only. Developers can run `python -m unittest -v` to verify the simulated match, empty box, duplicate, and uncertain listing. For a manual closed-tab demo, run the local server with `--developer`, enable notifications in the browser, and start the simulation from a PowerShell terminal:
 
-Open **Demo comparison** for the same unique new listings and their predefined labels. The simple baseline checks whether all target keywords occur in the title. A miss is an expected match the method did not flag. A false alert is a flagged item that should have been rejected or reviewed. The existing listing and the duplicate delivery are excluded from the accuracy denominator. They are tested separately as suppression cases. This is a controlled comparison with a title-keyword baseline. To evaluate live results, manually label the same pool of unique candidate listings as match, reject, or review, then apply those same counting rules. Include examples retrieved by either search so missed candidates are visible in the evaluation. Report listed-to-detected and detected-to-push-accepted times separately using **Watch activity**.
+```powershell
+$watchOrigin = 'http://127.0.0.1:8765'
+$watchPage = Invoke-WebRequest -UseBasicParsing $watchOrigin
+$watchToken = [regex]::Match($watchPage.Content, 'name="watch-token" content="([^"]+)"').Groups[1].Value
+Invoke-RestMethod "$watchOrigin/api/demo" -Method Post -ContentType 'application/json' -Body '{}' -Headers @{'X-Watch-Token' = $watchToken}
+```
+
+Close the project tab within 15 seconds. Only the simulated matching listing should generate a desktop alert. Read `/api/status?debug=1` for the detailed timestamps and the title-keyword baseline. Compare the same unique candidate set using manually labeled matches, rejections, and uncertain cases. Count an expected match that was not flagged as a miss, and a rejection or uncertain case that was flagged as a false alert. Evaluate baseline listings and duplicate deliveries separately.
 
 This local prototype runs separately from the deployed account deletion service. Before offering it to other users or storing account-linked eBay data, connect that service to the applicable persistent data and apply the project's eBay data retention and deletion obligations.
 

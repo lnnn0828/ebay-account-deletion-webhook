@@ -11,19 +11,18 @@
 <body>
   <header class="top">
     <a class="brand" href="/">Listing Watch</a>
-    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#activity">Activity</a></nav>
-    <span class="local"><span aria-hidden="true"></span> Local workspace</span>
+    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#watches-panel">Your watches</a><a href="#activity">Activity</a></nav>
   </header>
   <main>
     <div class="intro">
-      <div><h1>Watch for the right listing.</h1><p>Set a target and a shipped budget. Keep the local watcher running to get desktop alerts after closing this tab.</p></div>
+      <div><h1>Watch for the right listing.</h1><p>Choose what you want, your budget, and how often to check eBay. Get a desktop alert when a new listing matches.</p></div>
       <button id="push" class="outline" type="button">Enable desktop notifications</button>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
     <div class="layout">
       <section id="target" class="panel">
-        <div class="heading"><h2>New watch</h2><span class="pill live">Live eBay</span></div>
-        <form id="target-form">
+        <div class="heading"><h2>New watch</h2></div>
+        <form id="target-form" data-browse-budget="{{ browse_budget }}">
           <label>Keywords <input name="keywords" maxlength="100" placeholder="e.g. Haikyu Oikawa badge"></label>
           <label class="upload">Reference photo <span>Optional if you entered keywords</span>
             <input class="file-input" type="file" name="image" accept="image/jpeg,image/png,image/webp">
@@ -34,58 +33,47 @@
             <label>Shipping ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="US ZIP code" required></label>
           </div>
           <div class="pair">
-            <label>Required version <input name="version" maxlength="100" placeholder="e.g. Concert Glitter"></label>
-            <label>Required completeness <input name="completeness" maxlength="100" placeholder="e.g. complete set"></label>
+            <label>Required version <input name="version" maxlength="100" placeholder="e.g. Seijo Festival" aria-describedby="version-help">
+              <span id="version-help">Enter the exact edition you want. Leave blank if any edition is fine.</span>
+            </label>
+            <label>Required completeness <input name="completeness" maxlength="100" placeholder="e.g. complete set" aria-describedby="completeness-help">
+              <span id="completeness-help">Enter what must be included. For a single badge, leave this blank unless specific extras are required.</span>
+            </label>
           </div>
           <label>Exclude phrases <input name="exclude" maxlength="2100" placeholder="e.g. empty box, replica"></label>
+          <label>Check for new listings
+            <select name="poll_seconds" aria-describedby="interval-estimate interval-limit">
+              {% for seconds, label in intervals.items() %}
+                <option value="{{ seconds }}" {% if seconds == default_interval %}selected{% endif %}>Every {{ label }}</option>
+              {% endfor %}
+            </select>
+            <span id="interval-estimate" aria-live="polite"></span>
+            <span id="interval-limit">All watches, previews, and detail lookups share this app's {{ "{:,}".format(browse_budget) }}-request limit per 24 hours. Checks pause at the limit and resume automatically. New listings can only be found after eBay includes them in search results.</span>
+          </label>
           <div class="actions">
             <button type="submit" id="preview-button">Preview matches</button>
             <button type="button" id="watch-button" class="outline" disabled>Watch this item</button>
           </div>
         </form>
       </section>
-      <aside class="sidebar">
-        <section class="panel">
-          <div class="heading"><h2>Try the alert flow</h2><span class="pill demo">Demo</span></div>
-          <p>Start a simulated watch, then close this tab within 15 seconds. The watcher introduces a match, an empty box, a duplicate, and an uncertain listing.</p>
-          <button type="button" id="demo-button" class="outline">Start close-tab demo</button>
-          <p class="small">The demo uses example records and needs no eBay credentials.</p>
-        </section>
-        <section class="panel">
-          <div class="heading"><h2>eBay connection</h2><span class="pill" id="connection">Disconnected</span></div>
-          <details id="connection-settings">
-            <summary>Connect Production credentials</summary>
-            <form id="connection-form" autocomplete="off">
-              <label>App ID <input type="password" name="id" autocomplete="off" required></label>
-              <label>Cert ID <input type="password" name="secret" autocomplete="off" required></label>
-              <button type="submit" class="outline">Connect eBay</button>
-            </form>
-          </details>
-          <p class="small">Credentials are kept in memory until the local server stops.</p>
-        </section>
-      </aside>
+      <section id="watches-panel" class="panel">
+        <div class="heading"><h2>Your watches</h2><span id="watch-count" class="pill">0 active</span></div>
+        <div id="watches"><p>No watches yet.</p></div>
+      </section>
     </div>
     <section id="preview" class="panel" hidden>
       <div class="heading"><h2>Preview matches</h2><span class="pill live">Live eBay</span></div>
       <div class="results" id="preview-results"></div>
     </section>
     <section id="activity" class="panel">
-      <div class="heading"><h2>Watch activity</h2><span id="watch-count" class="pill">0 active</span></div>
-      <div id="watches"></div>
+      <div class="heading"><h2>Watch activity</h2></div>
+      <p id="activity-empty">New matches and listings that need review will appear here.</p>
       <div class="table-scroll">
-        <table>
-          <thead><tr><th scope="col">Listing</th><th scope="col">Decision</th><th scope="col">Listed</th><th scope="col">Detected</th><th scope="col">Push accepted</th><th scope="col">Shown</th></tr></thead>
+        <table id="activity-table" hidden>
+          <thead><tr><th scope="col">Listing</th><th scope="col">Result</th><th scope="col">Found</th><th scope="col">Alert</th></tr></thead>
           <tbody id="activity-results"></tbody>
         </table>
       </div>
-    </section>
-    <section id="comparison" class="panel" hidden>
-      <div class="heading"><h2>Demo comparison</h2><span class="pill demo">Simulated cohort</span></div>
-      <p id="comparison-summary"></p>
-      <div class="table-scroll"><table>
-        <thead><tr><th scope="col">Listing</th><th scope="col">Expected</th><th scope="col">Title keywords</th><th scope="col">Watch decision</th></tr></thead>
-        <tbody id="comparison-results"></tbody>
-      </table></div>
     </section>
   </main>
 </body>
