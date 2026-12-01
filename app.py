@@ -164,9 +164,11 @@ def create_app(config=None, *, get_key=None, store=None):
         raise ValueError("Set EBAY_VERIFICATION_TOKEN to 32–80 permitted characters.")
     if get_key is None:
         credentials = (app.config["EBAY_CLIENT_ID"], app.config["EBAY_CLIENT_SECRET"])
-        if not all(credentials):
-            raise ValueError("Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET.")
-        get_key = EbayKeys(*credentials).get
+        if all(credentials):
+            get_key = EbayKeys(*credentials).get
+        else:
+            def get_key(_key_id):
+                raise KeyServiceUnavailable
     if store is None:
         store = MockRecordStore()
 

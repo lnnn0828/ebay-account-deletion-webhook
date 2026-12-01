@@ -90,6 +90,17 @@ class WebhookTests(unittest.TestCase):
     def test_health_check_is_available(self):
         self.assertEqual(self.client.get("/health").json, {"status": "ok"})
 
+    def test_challenge_works_before_production_credentials_are_available(self):
+        client = create_app({
+            "EBAY_ENDPOINT_URL": self.endpoint,
+            "EBAY_VERIFICATION_TOKEN": self.token,
+            "EBAY_CLIENT_ID": "",
+            "EBAY_CLIENT_SECRET": "",
+        }, store=self.store).test_client()
+        self.assertEqual(client.get(f"{PATH}?challenge_code=setup").status_code, 200)
+        self.assertEqual(client.post(PATH, data=self.body, headers=self.sign(self.body)).status_code, 503)
+        self.assertEqual(self.store.records, [self.target, self.other])
+
     @patch("app.requests.get")
     @patch("app.requests.post")
     def test_ebay_key_lookup_uses_oauth_and_reuses_cached_key(self, post, get):

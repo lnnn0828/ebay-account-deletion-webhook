@@ -37,7 +37,7 @@ Generate a 64-character verification token and copy it directly to your Windows 
 .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))" | Set-Clipboard
 ```
 
-After deployment, GET `/health` should return HTTP 200. In the eBay Developer portal, open the Production keyset's **Notifications** page. Enter the monitored email for delivery failures, the exact HTTPS callback URL, and the same verification token configured at the host. Save and run **Send Test Notification**. Check the host logs for `Verified account deletion notification processed.` The webhook responds with HTTP 204 after processing. Signature failures return HTTP 412. Temporary eBay key-service failures return HTTP 503.
+If eBay hides the Production credentials while the keyset is disabled, initially deploy with the verification token and callback URL only. GET `/health` should return HTTP 200. In the eBay Developer portal, open the Production keyset's **Notifications** page. Enter the monitored email for delivery failures, the exact HTTPS callback URL, and the same verification token configured at the host. Save to complete the GET challenge. Once the keyset is active, add the Production credentials in the hosting dashboard and redeploy before selecting **Send Test Notification**. Check the host logs for `Verified account deletion notification processed.` The webhook responds with HTTP 204 after processing. Signature failures return HTTP 412. Missing credentials and temporary eBay key-service failures return HTTP 503 when a notification requires a key lookup.
 
 ## Read-only Browse check
 
