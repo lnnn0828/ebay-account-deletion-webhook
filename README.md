@@ -1,5 +1,7 @@
 # eBay Marketplace Account Deletion Webhook
 
+[Open the current Listing Watch preview](https://growing-manual-mails-norman.trycloudflare.com/). Open the link in Edge or Chrome to search live eBay listings without signing in or entering credentials. This temporary address works while the host and tunnel are running. If it stops opening, ask the host for the current preview link.
+
 This Python service implements eBay's Production account deletion callback. The class project currently has no real user records. The in-memory record store starts empty on deployment. Local tests supply mock records and generate their own EC signing key. Connect the deletion handler to every relevant persistent data store before collecting real user data.
 
 ## Local tests on Windows
