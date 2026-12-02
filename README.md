@@ -51,14 +51,31 @@ Confirm both webhook delivery and Browse access independently. eBay may apply se
 
 ## Local listing watcher
 
-From the VS Code PowerShell terminal, install the additional local dependencies and run the watcher.
+The shared HTTPS preview runs in a browser on macOS and Windows. Visitors do not install Python or enter eBay credentials. To work on the source, clone the repository, open the cloned folder in VS Code, and use the setup for your operating system below.
+
+### Windows setup
+
+With Python 3.13 installed, run these commands in the VS Code PowerShell terminal.
 
 ```powershell
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
 .\.venv\Scripts\python.exe watch_local.py --connect
 ```
 
-Open [Listing Watch](http://127.0.0.1:8765/) in Edge or Chrome. Select **Enable desktop notifications** and allow the browser prompt. Keep the Python process, browser, computer, and internet connection running. Windows notification settings and Do Not Disturb determine whether a received notification appears as a banner. There is no paid hosting or external AI dependency.
+### macOS setup
+
+With Python 3.13 installed, run these commands in the VS Code Terminal using zsh or bash.
+
+```bash
+python3.13 -m venv .venv
+./.venv/bin/python -m pip install -r requirements-local.txt
+./.venv/bin/python watch_local.py --connect
+```
+
+Run the last command without `--connect` to preview interface changes without eBay credentials. Live search requires the server to be connected. If the page shows **eBay search is currently unavailable**, stop the local server with Control+C and start it with `--connect` and valid credentials. Teammates who only want to try live search can use the shared HTTPS preview.
+
+Open [Listing Watch](http://127.0.0.1:8765/) in Edge or Chrome. Select **Enable desktop notifications** and allow the browser prompt. Keep the Python process, browser, computer, and internet connection running. The browser's site permissions and the operating system's notification settings determine whether a received notification appears as a banner. There is no paid hosting or external AI dependency.
 
 Enter the eBay Production App ID and Cert ID at the hidden terminal prompts. The server also accepts `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` from its launch environment when started without `--connect`. Credentials stay in server memory. Add a US shipping ZIP code, a shipped budget, keywords or a reference photo, and any exact version, completeness, or exclusion phrases. Select **Preview matches** before **Watch this item**. Image searches send the resized reference photo to eBay. Watches and upload data live in the ignored `.watch-local/` folder. Change the interval or stop a watch from **Your watches**.
 
@@ -80,6 +97,14 @@ Invoke-RestMethod "$watchOrigin/api/demo" -Method Post -ContentType 'application
 Close the project tab within 15 seconds. Only the simulated matching listing should generate a desktop alert. Read `/api/status?debug=1` for the detailed timestamps and the title-keyword baseline. Compare the same unique candidate set using manually labeled matches, rejections, and uncertain cases. Count an expected match that was not flagged as a miss, and a rejection or uncertain case that was flagged as a false alert. Evaluate baseline listings and duplicate deliveries separately.
 
 This local prototype runs separately from the deployed account deletion service. Before offering it to other users or storing account-linked eBay data, connect that service to the applicable persistent data and apply the project's eBay data retention and deletion obligations.
+
+### Team preview
+
+The team preview can use a temporary HTTPS tunnel on the host computer. The owner runs the Python service with `--share-host` set to the tunnel hostname and connects the tunnel to `127.0.0.1:8766`. The owner opens `http://127.0.0.1:8765/team` to create a separate access code for each teammate. Send each code privately and share the HTTPS homepage. Teammates do not need Python, GitHub, or eBay developer accounts to use the preview.
+
+The HTTPS service requires sign-in and keeps watches and browser push subscriptions separate by access code. The host keeps eBay credentials on the server. The team shares the existing eBay request budget. Both the application and tunnel must remain running, and a new Quick Tunnel gets a new URL. If the site address changes, enable browser notifications again at the new address.
+
+For a public preview without access codes, add `--public` to the same launch command. Visitors go directly to the search page. Watches and alerts are scoped to the visitor's browser session, so a different browser or cleared cookies will start a separate session. Public visitors also share the same eBay request budget.
 
 ## References
 

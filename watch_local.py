@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -18,14 +19,17 @@ from urllib.parse import urlsplit
 import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from flask import Flask, abort, jsonify, render_template, request
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
 from PIL import Image
 from pywebpush import WebPushException, webpush
+from werkzeug.serving import make_server
 
 from watch_matching import (Browse, BrowseError, BrowsePaused, amount, assess, close_image, demo_items,
                             demo_target, jpeg_image, now, published_after, words)
 
 PORT = 8765
+SHARE_PORT = 8766
+LOCAL_OWNER = "local"
 POLL_SECONDS = 120
 POLL_OPTIONS = {30: "30 seconds", 60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes"}
 DAILY_BROWSE_BUDGET = 4_500
@@ -100,7 +104,8 @@ class Watcher:
                 CREATE TABLE IF NOT EXISTS watches (
                     id INTEGER PRIMARY KEY, mode TEXT NOT NULL, target TEXT NOT NULL,
                     image BLOB, started TEXT NOT NULL, next_at TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1, step INTEGER NOT NULL DEFAULT 0, error TEXT
+                    active INTEGER NOT NULL DEFAULT 1, step INTEGER NOT NULL DEFAULT 0, error TEXT,
+                    owner_id TEXT NOT NULL DEFAULT 'local'
                 );
                 CREATE TABLE IF NOT EXISTS results (
                     watch_id INTEGER NOT NULL, item_id TEXT NOT NULL, item TEXT NOT NULL,
@@ -109,12 +114,29 @@ class Watcher:
                     push_status TEXT, receipt TEXT,
                     PRIMARY KEY (watch_id, item_id)
                 );
-                CREATE TABLE IF NOT EXISTS live_alerts (item_id TEXT PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS subscription (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT);
+                CREATE TABLE IF NOT EXISTS user_alerts (
+                    owner_id TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (owner_id, item_id)
+                );
+                CREATE TABLE IF NOT EXISTS user_subscriptions (
+                    owner_id TEXT PRIMARY KEY, endpoint TEXT UNIQUE NOT NULL, data TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS team_members (
+                    id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS browse_requests (requested_at TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS browse_requests_time ON browse_requests (requested_at);
                 CREATE TABLE IF NOT EXISTS browse_pause (id INTEGER PRIMARY KEY CHECK (id = 1), paused_until TEXT NOT NULL);
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(watches)")}
+            if "owner_id" not in columns:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("ALTER TABLE watches ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'local'")
+                old_subscription = db.execute("SELECT data FROM subscription WHERE id = 1").fetchone()
+                if old_subscription:
+                    data = json.loads(old_subscription["data"])
+                    db.execute("INSERT INTO user_subscriptions VALUES (?, ?, ?)",
+                               (LOCAL_OWNER, data["endpoint"], old_subscription["data"]))
+                db.execute("INSERT INTO user_alerts SELECT ?, item_id FROM live_alerts", (LOCAL_OWNER,))
 
     @contextmanager
     def db(self):
@@ -126,14 +148,25 @@ class Watcher:
         finally:
             db.close()
 
-    def subscription(self):
+    def subscription(self, owner=LOCAL_OWNER):
         with self.db() as db:
-            row = db.execute("SELECT data FROM subscription WHERE id = 1").fetchone()
+            row = db.execute("SELECT data FROM user_subscriptions WHERE owner_id = ?", (owner,)).fetchone()
         return json.loads(row["data"]) if row else None
 
-    def save_subscription(self, subscription):
+    def save_subscription(self, subscription, owner=LOCAL_OWNER):
+        endpoint = subscription["endpoint"]
         with self.db() as db:
-            db.execute("INSERT OR REPLACE INTO subscription VALUES (1, ?)", (json.dumps(subscription),))
+            db.execute("DELETE FROM user_subscriptions WHERE endpoint = ? AND owner_id != ?", (endpoint, owner))
+            db.execute("""INSERT INTO user_subscriptions VALUES (?, ?, ?)
+                          ON CONFLICT(owner_id) DO UPDATE SET endpoint = excluded.endpoint, data = excluded.data""",
+                       (owner, endpoint, json.dumps(subscription)))
+
+    def invite(self, label):
+        code = secrets.token_urlsafe(24)
+        with self.db() as db:
+            db.execute("INSERT INTO team_members VALUES (?, ?, ?)",
+                       (secrets.token_urlsafe(18), label, hashlib.sha256(code.encode()).hexdigest()))
+        return code
 
     def classify(self, target, item, image):
         quick = assess(target, item)
@@ -162,13 +195,13 @@ class Watcher:
                 "reasons": reasons, "total": str(total) if total is not None else None,
                 "baseline": baseline}
 
-    def create(self, mode, target, image=None):
-        if not self.subscription():
+    def create(self, mode, target, image=None, owner=LOCAL_OWNER):
+        if not self.subscription(owner):
             raise ValueError("Enable desktop notifications before starting a watch.")
         with self.write_lock:
             with self.db() as db:
-                active = db.execute("SELECT count(*) FROM watches WHERE mode = ? AND active = 1",
-                                    (mode,)).fetchone()[0]
+                active = db.execute("SELECT count(*) FROM watches WHERE mode = ? AND active = 1 AND owner_id = ?",
+                                    (mode, owner)).fetchone()[0]
             if active >= (2 if mode == "Live" else 1):
                 raise ValueError(f"Stop an active {mode.lower()} watch before creating another.")
             started = now()
@@ -180,8 +213,9 @@ class Watcher:
                 first_at = datetime.now(timezone.utc) + timedelta(seconds=DEMO_DELAY)
             with self.db() as db:
                 cursor = db.execute(
-                    "INSERT INTO watches (mode, target, image, started, next_at) VALUES (?, ?, ?, ?, ?)",
-                    (mode, json.dumps(target), image, started, first_at.isoformat()),
+                    """INSERT INTO watches (mode, target, image, started, next_at, owner_id)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (mode, json.dumps(target), image, started, first_at.isoformat(), owner),
                 )
                 watch_id = cursor.lastrowid
                 for item in existing:
@@ -189,10 +223,10 @@ class Watcher:
                                                      None, assess(target, item)[3]), started)
         return watch_id
 
-    def change_interval(self, watch_id, interval):
+    def change_interval(self, watch_id, interval, owner=LOCAL_OWNER):
         with self.write_lock, self.db() as db:
-            row = db.execute("SELECT target FROM watches WHERE id = ? AND active = 1 AND mode = 'Live'",
-                             (watch_id,)).fetchone()
+            row = db.execute("""SELECT target FROM watches WHERE id = ? AND active = 1
+                                AND mode = 'Live' AND owner_id = ?""", (watch_id, owner)).fetchone()
             if row is None:
                 raise ValueError("This watch is no longer active.")
             target = json.loads(row["target"])
@@ -222,16 +256,17 @@ class Watcher:
             if not receipt:
                 return
             if watch["mode"] == "Live":
-                claim = db.execute("INSERT OR IGNORE INTO live_alerts VALUES (?)", (item["id"],))
+                claim = db.execute("INSERT OR IGNORE INTO user_alerts VALUES (?, ?)",
+                                   (watch["owner_id"], item["id"]))
                 if claim.rowcount == 0:
                     db.execute("UPDATE results SET push_status = ? WHERE receipt = ?",
                                ("Already alerted by another watch", receipt))
                     return
             db.execute("UPDATE results SET push_status = ? WHERE receipt = ?", ("Sending", receipt))
-        self.notify(watch["mode"], item, receipt, assessment[2])
+        self.notify(watch["mode"], item, receipt, assessment[2], watch["owner_id"])
 
-    def notify(self, mode, item, receipt, total):
-        subscription = self.subscription()
+    def notify(self, mode, item, receipt, total, owner):
+        subscription = self.subscription(owner)
         sent = None
         status = "Desktop notifications are disconnected"
         if subscription:
@@ -251,7 +286,8 @@ class Watcher:
                 status = f"Push rejected (HTTP {code})" if code else "Push delivery failed"
                 if code in (404, 410):
                     with self.db() as db:
-                        db.execute("DELETE FROM subscription WHERE data = ?", (json.dumps(subscription),))
+                        db.execute("DELETE FROM user_subscriptions WHERE owner_id = ? AND data = ?",
+                                   (owner, json.dumps(subscription)))
             except (requests.RequestException, ValueError):
                 status = "Push delivery failed"
         with self.db() as db:
@@ -338,16 +374,17 @@ class Watcher:
         while not self.stopping.wait(1):
             self.tick()
 
-    def status(self, developer=False):
+    def status(self, developer=False, owner=LOCAL_OWNER):
         with self.db() as db:
             watches = db.execute("""SELECT id, mode, target, active, started, next_at, step, error
-                                    FROM watches WHERE mode = 'Live' OR ?
-                                    ORDER BY id DESC LIMIT 30""", (developer,)).fetchall()
+                                    FROM watches WHERE owner_id = ? AND (mode = 'Live' OR ?)
+                                    ORDER BY id DESC LIMIT 30""", (owner, developer)).fetchall()
             results = db.execute("""SELECT r.watch_id, r.item, r.detected, r.sent, r.shown, r.push_status, w.mode
                                      FROM results r JOIN watches w ON w.id = r.watch_id
-                                     WHERE (w.mode = 'Live' AND r.decision IN ('Match', 'Needs review')) OR ?
-                                     ORDER BY r.detected DESC LIMIT 200""", (developer,)).fetchall()
-        return {"connected": bool(self.browse.credentials), "subscribed": bool(self.subscription()),
+                                     WHERE w.owner_id = ? AND ((w.mode = 'Live'
+                                     AND r.decision IN ('Match', 'Needs review')) OR ?)
+                                     ORDER BY r.detected DESC LIMIT 200""", (owner, developer)).fetchall()
+        return {"connected": bool(self.browse.credentials), "subscribed": bool(self.subscription(owner)),
                 "watches": [{**dict(row), "target": json.loads(row["target"])} for row in watches],
                 "results": [{**dict(row), "item": json.loads(row["item"])} for row in results]}
 
@@ -379,22 +416,61 @@ def target_from_form(form, file):
             "poll_seconds": poll_seconds(form.get("poll_seconds", str(POLL_SECONDS)))}, image
 
 
-def create_local_app(watcher, *, developer=False):
+def create_local_app(watcher, *, developer=False, shared_host=None, session_key=None, public=False):
     app = Flask(__name__, template_folder="watch_templates", static_folder="watch_static")
-    app.config.update(MAX_CONTENT_LENGTH=6_000_000, TRUSTED_HOSTS=["localhost", "127.0.0.1"],
-                      TEMPLATES_AUTO_RELOAD=True)
-    csrf = secrets.token_urlsafe(32)
+    app.config.update(MAX_CONTENT_LENGTH=6_000_000,
+                      TRUSTED_HOSTS=[shared_host] if shared_host else ["localhost", "127.0.0.1"],
+                      TEMPLATES_AUTO_RELOAD=not shared_host)
+    local_csrf = secrets.token_urlsafe(32)
+    if shared_host:
+        if not session_key:
+            raise ValueError("Shared mode requires a session key.")
+        app.config.update(SECRET_KEY=session_key, SESSION_COOKIE_SECURE=True,
+                          SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                          SESSION_COOKIE_NAME="__Host-listing_watch",
+                          PERMANENT_SESSION_LIFETIME=timedelta(days=14))
+
+    def csrf_token():
+        if not shared_host:
+            return local_csrf
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(32)
+        return session["csrf"]
 
     @app.before_request
-    def protect_local_posts():
+    def protect_requests():
+        if request.routing_exception:
+            return
+        if public and request.endpoint in {"login", "logout"}:
+            abort(404)
+        g.owner = session.get("member") if shared_host else LOCAL_OWNER
+        if public and request.endpoint not in {"static", "service_worker", "shown"}:
+            if "visitor" not in session:
+                session["visitor"] = "visitor-" + secrets.token_urlsafe(18)
+                session.permanent = True
+            g.owner = session["visitor"]
+        if shared_host and not g.owner and request.endpoint not in {"login", "static", "service_worker", "shown"}:
+            if request.path.startswith("/api/"):
+                return jsonify(error="Sign in again to continue."), 401
+            return redirect(url_for("login"))
         if request.method == "POST":
             origin = request.headers.get("Origin")
-            if origin and origin != request.host_url.rstrip("/"):
+            expected = f"https://{shared_host}" if shared_host else request.host_url.rstrip("/")
+            if origin and origin != expected:
                 abort(403)
-            if request.path != "/api/shown" and not secrets.compare_digest(
-                request.headers.get("X-Watch-Token", ""), csrf,
-            ):
-                abort(403)
+            if request.endpoint != "shown":
+                provided = request.headers.get("X-Watch-Token", "") if request.is_json or request.path.startswith("/api/") else request.form.get("csrf", "")
+                if not secrets.compare_digest(provided.encode(), csrf_token().encode()):
+                    abort(403)
+
+    @app.after_request
+    def private_responses(response):
+        if request.endpoint not in {"static", "service_worker"}:
+            response.headers["Cache-Control"] = "no-store"
+        if shared_host:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+        return response
 
     @app.errorhandler(413)
     def too_large(_error):
@@ -411,9 +487,51 @@ def create_local_app(watcher, *, developer=False):
 
     @app.get("/")
     def home():
-        page = render_template("index.html", csrf=csrf, intervals=POLL_OPTIONS, default_interval=POLL_SECONDS,
-                               browse_budget=DAILY_BROWSE_BUDGET)
-        return page, {"Cache-Control": "no-store"}
+        return render_template("index.html", csrf=csrf_token(), intervals=POLL_OPTIONS,
+                               default_interval=POLL_SECONDS, browse_budget=DAILY_BROWSE_BUDGET,
+                               shared=bool(shared_host and not public))
+
+    @app.route("/sign-in", methods=["GET", "POST"])
+    def login():
+        if not shared_host:
+            abort(404)
+        error = None
+        if request.method == "POST":
+            code = request.form.get("code", "").strip()
+            if re.fullmatch(r"[A-Za-z0-9_-]{32}", code):
+                digest = hashlib.sha256(code.encode()).hexdigest()
+                with watcher.db() as db:
+                    member = db.execute("SELECT id FROM team_members WHERE code_hash = ?", (digest,)).fetchone()
+                if member:
+                    session.clear()
+                    session["member"] = member["id"]
+                    session.permanent = True
+                    return redirect(url_for("home"))
+            error = "That access code is not valid."
+        elif g.owner:
+            return redirect(url_for("home"))
+        return render_template("sign_in.html", csrf=csrf_token(), error=error), 400 if error else 200
+
+    @app.post("/sign-out")
+    def logout():
+        if not shared_host:
+            abort(404)
+        with watcher.db() as db:
+            db.execute("DELETE FROM user_subscriptions WHERE owner_id = ?", (g.owner,))
+        session.clear()
+        return redirect(url_for("login"))
+
+    @app.route("/team", methods=["GET", "POST"])
+    def manage_team():
+        if shared_host:
+            abort(404)
+        code = None
+        if request.method == "POST":
+            label = request.form.get("label", "").strip()
+            if not 1 <= len(label) <= 80:
+                raise ValueError("Enter a teammate name of up to 80 characters.")
+            code = watcher.invite(label)
+        return render_template("team.html", csrf=csrf_token(), code=code)
 
     @app.get("/service-worker.js")
     def service_worker():
@@ -429,7 +547,7 @@ def create_local_app(watcher, *, developer=False):
 
     @app.get("/api/status")
     def status():
-        return jsonify(watcher.status(developer=developer and request.args.get("debug") == "1"))
+        return jsonify(watcher.status(developer=developer and request.args.get("debug") == "1", owner=g.owner))
 
     @app.get("/api/push-key")
     def push_key():
@@ -448,7 +566,7 @@ def create_local_app(watcher, *, developer=False):
         if not all(re.fullmatch(r"[A-Za-z0-9_-]{16,100}", keys.get(key, ""))
                    for key in ("auth", "p256dh")):
             raise ValueError("The browser did not provide a valid push subscription.")
-        watcher.save_subscription({"endpoint": endpoint, "keys": keys})
+        watcher.save_subscription({"endpoint": endpoint, "keys": keys}, g.owner)
         return jsonify(subscribed=True)
 
     @app.post("/api/shown")
@@ -467,7 +585,7 @@ def create_local_app(watcher, *, developer=False):
     @app.post("/api/watch")
     def start_watch():
         target, image = target_from_form(request.form, request.files.get("image"))
-        return jsonify(id=watcher.create("Live", target, image))
+        return jsonify(id=watcher.create("Live", target, image, owner=g.owner))
 
     @app.post("/api/demo")
     def start_demo():
@@ -477,13 +595,16 @@ def create_local_app(watcher, *, developer=False):
 
     @app.post("/api/watch/<int:watch_id>/interval")
     def change_interval(watch_id):
-        watcher.change_interval(watch_id, poll_seconds(request.get_json().get("poll_seconds")))
+        watcher.change_interval(watch_id, poll_seconds(request.get_json().get("poll_seconds")), g.owner)
         return "", 204
 
     @app.post("/api/watch/<int:watch_id>/stop")
     def stop_watch(watch_id):
         with watcher.db() as db:
-            db.execute("UPDATE watches SET active = 0 WHERE id = ?", (watch_id,))
+            changed = db.execute("UPDATE watches SET active = 0 WHERE id = ? AND owner_id = ?",
+                                 (watch_id, g.owner))
+            if not changed.rowcount:
+                abort(404)
         return "", 204
 
     return app
@@ -493,7 +614,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connect", action="store_true", help="Enter eBay credentials in the terminal.")
     parser.add_argument("--developer", action="store_true", help="Enable local development endpoints.")
+    parser.add_argument("--share-host", help="Serve a team sign-in at this HTTPS hostname.")
+    parser.add_argument("--public", action="store_true", help="Allow visitors to open the shared site without signing in.")
     options = parser.parse_args()
+    if options.public and not options.share_host:
+        parser.error("--public requires --share-host.")
     watch = Watcher(Path(__file__).resolve().parent / ".watch-local")
     app_id = os.environ.pop("EBAY_CLIENT_ID", "")
     secret = os.environ.pop("EBAY_CLIENT_SECRET", "")
@@ -506,6 +631,22 @@ def main():
         except BrowseError as error:
             parser.exit(1, f"{error}\n")
     del app_id, secret
+    shared_server = None
+    shared_thread = None
+    if options.share_host:
+        if not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", options.share_host):
+            parser.error("Use a hostname without https:// or a path.")
+        if not watch.browse.credentials:
+            parser.error("Configure the eBay connection before starting team access.")
+        key_file = watch.folder / "team-session.key"
+        if not key_file.exists():
+            with key_file.open("xb") as handle:
+                handle.write(secrets.token_bytes(32))
+        shared = create_local_app(watch, shared_host=options.share_host,
+                                  session_key=key_file.read_bytes(), public=options.public)
+        shared_server = make_server("127.0.0.1", SHARE_PORT, shared, threaded=True)
+        shared_thread = Thread(target=shared_server.serve_forever, daemon=True, name="team-web")
+        shared_thread.start()
     worker = Thread(target=watch.run, daemon=True, name="ebay-watch")
     worker.start()
     try:
@@ -514,6 +655,10 @@ def main():
         )
     finally:
         watch.stopping.set()
+        if shared_server:
+            shared_server.shutdown()
+            shared_server.server_close()
+            shared_thread.join()
 
 
 if __name__ == "__main__":

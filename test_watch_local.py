@@ -127,6 +127,73 @@ class LocalWatchTests(unittest.TestCase):
         with self.assertRaises(BrowsePaused):
             BrowseBudget(self.watcher.db, limit=1).reserve()
 
+    def test_shared_site_keeps_members_watches_notifications_and_admin_separate(self):
+        host = "team.example.test"
+        origin = f"https://{host}"
+        app = create_local_app(self.watcher, shared_host=host, session_key=b"test-session-key")
+        alice, bob = app.test_client(), app.test_client()
+        self.assertEqual(alice.get("/api/status", base_url=origin).status_code, 401)
+        self.assertEqual(alice.get("/", base_url=origin).location, "/sign-in")
+        self.assertEqual(alice.get("/", base_url="https://other.example.test").status_code, 400)
+
+        def sign_in(client, label):
+            code = self.watcher.invite(label)
+            page = client.get("/sign-in", base_url=origin).get_data(as_text=True)
+            csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+            response = client.post("/sign-in", base_url=origin, data={"csrf": csrf, "code": code})
+            self.assertEqual(response.status_code, 302)
+            cookie = response.headers["Set-Cookie"]
+            self.assertIn("Secure", cookie)
+            self.assertIn("HttpOnly", cookie)
+            home = client.get("/", base_url=origin).get_data(as_text=True)
+            return {"X-Watch-Token": re.search(r'name="watch-token" content="([^"]+)"', home)[1]}
+
+        alice_headers = sign_in(alice, "Alice")
+        bob_headers = sign_in(bob, "Bob")
+        self.assertEqual(alice.get("/team", base_url=origin).status_code, 404)
+        self.assertFalse(alice.get("/api/status", base_url=origin).json["subscribed"])
+        alice.post("/api/subscribe", base_url=origin, headers=alice_headers, json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/alice",
+            "keys": {"auth": "a" * 22, "p256dh": "b" * 87},
+        })
+        self.assertFalse(bob.get("/api/status", base_url=origin).json["subscribed"])
+        self.browse.search.return_value = []
+        response = alice.post("/api/watch", base_url=origin, headers=alice_headers, data={
+            "keywords": "Oikawa badge", "budget": "35", "zip": "10001", "poll_seconds": "30",
+        })
+        self.assertEqual(response.status_code, 200)
+        watch_id = response.json["id"]
+        self.assertEqual(bob.get("/api/status", base_url=origin).json["watches"], [])
+        self.assertEqual(self.client.get("/api/status").json["watches"], [])
+        self.assertEqual(bob.post(f"/api/watch/{watch_id}/stop", base_url=origin,
+                                  headers=bob_headers, json={}).status_code, 404)
+        self.assertTrue(alice.get("/api/status", base_url=origin).json["watches"][0]["active"])
+
+    def test_public_site_opens_without_sign_in_and_isolates_browser_sessions(self):
+        host = "public.example.test"
+        origin = f"https://{host}"
+        app = create_local_app(self.watcher, shared_host=host, session_key=b"test-session-key", public=True)
+        first, second = app.test_client(), app.test_client()
+        page = first.get("/", base_url=origin)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("Sign out", page.get_data(as_text=True))
+        self.assertIn("Secure", page.headers["Set-Cookie"])
+        csrf = re.search(r'name="watch-token" content="([^"]+)"', page.get_data(as_text=True))[1]
+        self.assertEqual(first.get("/sign-in", base_url=origin).status_code, 404)
+        self.assertEqual(first.get("/team", base_url=origin).status_code, 404)
+        subscribed = first.post("/api/subscribe", base_url=origin, headers={"X-Watch-Token": csrf}, json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/first",
+            "keys": {"auth": "a" * 22, "p256dh": "b" * 87},
+        })
+        self.assertEqual(subscribed.status_code, 200)
+        self.assertFalse(second.get("/api/status", base_url=origin).json["subscribed"])
+        self.browse.search.return_value = []
+        created = first.post("/api/watch", base_url=origin, headers={"X-Watch-Token": csrf}, data={
+            "keywords": "Oikawa badge", "budget": "35", "zip": "10001",
+        })
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(second.get("/api/status", base_url=origin).json["watches"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

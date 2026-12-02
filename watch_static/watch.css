@@ -15,6 +15,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .brand { font-size: 1.2rem; font-weight: 750; letter-spacing: -.025em; text-decoration: none; color: var(--ink); }
 nav { display: flex; gap: 20px; }
 nav a { color: var(--muted); text-decoration: none; font-size: .94rem; }
+.account-action { margin-left: auto; }
+.access-page { max-width: 460px; }
+.field-error { color: #9a2924; }
 main { width: min(1100px, calc(100% - 44px)); margin: 36px auto 56px; }
 .intro { display: flex; justify-content: space-between; gap: 24px; align-items: center; margin-bottom: 10px; }
 h1 { margin: 0 0 9px; font-size: clamp(2rem, 4vw, 3.2rem); letter-spacing: -.055em; line-height: 1.09; }
@@ -73,5 +76,6 @@ time { white-space: nowrap; }
   .panel { padding: 15px; }
   .top { padding-inline: 12px; gap: 13px; }
   nav { gap: 11px; }
+  .top:has(.account-action) nav { display: none; }
   .pair { grid-template-columns: 1fr; }
 }

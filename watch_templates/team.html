@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Team access · Listing Watch</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
+</head>
+<body>
+  <header class="top"><a class="brand" href="/">Listing Watch</a></header>
+  <main class="access-page">
+    <section class="panel">
+      <h1>Team access</h1>
+      <p>Create a separate access code for each teammate. Send each code privately.</p>
+      {% if code %}
+      <label>New access code
+        <input readonly value="{{ code }}" autocomplete="off" spellcheck="false">
+      </label>
+      <p>Save this code before leaving the page. Your teammate can reuse it to sign in.</p>
+      {% endif %}
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Teammate name <input name="label" maxlength="80" required></label>
+        <button type="submit">Create access code</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
