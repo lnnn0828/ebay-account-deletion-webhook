@@ -217,8 +217,21 @@ target.addEventListener("submit", (event) => {
       return;
     }
     renderPreview(result.items);
-    previewCurrent = true;
-    watchButton.disabled = false;
+    const suggestion = select("#search-suggestion");
+    suggestion.replaceChildren();
+    suggestion.hidden = !result.suggested_keywords;
+    if (result.suggested_keywords) {
+      const useSuggestion = node("button", `Use “${result.suggested_keywords}”`);
+      useSuggestion.type = "button";
+      useSuggestion.addEventListener("click", () => {
+        target.elements.keywords.value = result.suggested_keywords;
+        target.elements.keywords.dispatchEvent(new Event("input", { bubbles: true }));
+        target.requestSubmit();
+      });
+      suggestion.append("eBay suggested a spelling. Use it or edit your keywords before starting a watch. ", useSuggestion);
+    }
+    previewCurrent = !result.suggested_keywords;
+    watchButton.disabled = !previewCurrent;
     const count = result.items.length;
     say(`${count} ${count === 1 ? "listing" : "listings"} returned. Only confirmed new matches can trigger an alert.`);
   });

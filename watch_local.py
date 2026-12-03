@@ -202,7 +202,10 @@ class Watcher:
         return assess(target, item, image_match=image_match)
 
     def preview(self, target, image):
-        items = self.browse.search(target, image, count=8)
+        metadata = {}
+        items = self.browse.search(target, image, preview_metadata=metadata)
+        if suggestion := metadata.get("suggested_keywords"):
+            target = {**target, "keywords": suggestion}
         output = []
         detailed = 0
         for item in items:
@@ -211,7 +214,7 @@ class Watcher:
                 detailed += 1
                 item = self.browse.enrich(target, item)
             output.append(self.report(item, self.classify(target, item, image)))
-        return output
+        return {"items": output, **metadata}
 
     @staticmethod
     def report(item, assessment):
@@ -611,7 +614,7 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
     @app.post("/api/preview")
     def preview():
         target, image = target_from_form(request.form, request.files.get("image"))
-        return jsonify(items=watcher.preview(target, image))
+        return jsonify(watcher.preview(target, image))
 
     @app.post("/api/watch")
     def start_watch():

@@ -214,14 +214,19 @@ class Browse:
         except (requests.RequestException, ValueError):
             raise BrowseError("Could not read the eBay Browse response.") from None
 
-    def search(self, target, image, count=50):
+    def search(self, target, image, count=50, *, preview_metadata=None):
         query = {"limit": count, "sort": "newlyListed",
                  "filter": f'deliveryCountry:US,deliveryPostalCode:{target["zip"]}'}
         results = {}
         if target["keywords"]:
             data = self.call("GET", "item_summary/search", target, params={
                 **query, "q": target["keywords"], "filter": f'{query["filter"]},searchInDescription:true',
+                **({"auto_correct": "KEYWORD"} if preview_metadata is not None else {}),
             })
+            if preview_metadata is not None:
+                correction = (data.get("autoCorrections") or {}).get("q")
+                if isinstance(correction, str) and correction.strip().casefold() != target["keywords"].casefold():
+                    preview_metadata["suggested_keywords"] = correction.strip()
             results.update((item["itemId"], normalize(item, "Title and description search"))
                            for item in data.get("itemSummaries", []))
         if image:
