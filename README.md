@@ -108,6 +108,19 @@ The HTTPS service requires sign-in and keeps watches and browser push subscripti
 
 For a public preview without access codes, add `--public` to the same launch command. Visitors go directly to the search page. Watches and alerts are scoped to the visitor's browser session, so a different browser or cleared cookies will start a separate session. Public visitors also share the same eBay request budget.
 
+### Hosted preview
+
+Create a separate Python web service on Render for Listing Watch. Keep the eBay account deletion webhook service on its existing entry point and URL. Configure the new service with:
+
+| Setting | Value |
+| --- | --- |
+| Build command | `pip install -r requirements-cloud.txt` |
+| Start command | `gunicorn --workers 1 --threads 4 --bind 0.0.0.0:$PORT 'watch_cloud:create_app()'` |
+| `DATABASE_URL` | A PostgreSQL connection string supplied through the hosting dashboard, with TLS enabled |
+| `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` | The project's eBay Production application credentials, entered in the hosting dashboard |
+
+Render supplies `RENDER_EXTERNAL_HOSTNAME` automatically. The hosted app uses PostgreSQL to persist watches, alert history, browser subscriptions, session signing keys, and the shared Browse request budget across restarts. Existing local watches and browser subscriptions stay in the local installation. Visitors should enable notifications on the hosted address. Use one Gunicorn worker so the service runs one background scheduler. A free Render instance can sleep when idle. It wakes on incoming traffic, and background checks resume after startup. If the project needs checks during idle periods, use an always-on scheduler funded or provisioned separately.
+
 ## References
 
 - [eBay Marketplace User Account Deletion](https://developer.ebay.com/develop/guides/buy/marketplace-user-account-deletion)
