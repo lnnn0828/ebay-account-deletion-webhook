@@ -5,8 +5,6 @@ const watchButton = select("#watch-button");
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const countFormat = new Intl.NumberFormat("en-US");
 const browseBudget = Number(target.dataset.browseBudget);
-let previewCurrent = false;
-let targetRevision = 0;
 let stateSignature = "";
 
 function intervalEstimate(seconds, keywords, hasImage) {
@@ -62,7 +60,7 @@ async function run(button, action) {
   } catch (error) {
     say(error.message, true);
   } finally {
-    button.disabled = button === watchButton && !previewCurrent;
+    button.disabled = false;
   }
 }
 
@@ -91,29 +89,6 @@ function timeCell(value) {
     cell.append(time);
   }
   return cell;
-}
-
-function renderPreview(items) {
-  const result = select("#preview-results");
-  result.replaceChildren();
-  if (!items.length) result.append(node("p", "eBay returned no listings for this target."));
-  for (const item of items) {
-    const card = node("article", undefined, "result");
-    if (item.image) {
-      const image = node("img");
-      image.src = item.image;
-      image.alt = "";
-      image.loading = "lazy";
-      card.append(image);
-    }
-    const title = node("h3");
-    title.append(listingTitle(item));
-    card.append(title, pill(item.decision));
-    const cost = item.total !== null ? `${currency.format(item.total)} shipped` : "Shipped total unknown";
-    card.append(node("p", cost, "small"), node("p", item.reasons.join(" "), "small"));
-    result.append(card);
-  }
-  select("#preview").hidden = false;
 }
 
 function renderStatus(status) {
@@ -189,13 +164,10 @@ async function refresh() {
   renderStatus(await api("/api/status"));
 }
 
-target.addEventListener("input", (event) => {
+const suggestion = select("#search-suggestion");
+target.addEventListener("input", () => {
   updateIntervalEstimate();
-  if (event.target.name === "poll_seconds") return;
-  targetRevision++;
-  previewCurrent = false;
-  watchButton.disabled = true;
-  select("#preview").hidden = true;
+  suggestion.hidden = true;
 });
 
 target.elements.image.addEventListener("change", () => {
@@ -207,42 +179,29 @@ target.elements.poll_seconds.addEventListener("change", updateIntervalEstimate);
 
 target.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (watchButton.disabled) return;
   const formData = new FormData(target);
-  const revision = targetRevision;
-  run(select("#preview-button"), async () => {
-    say("Searching live eBay listings…");
-    const result = await api("/api/preview", formData);
-    if (revision !== targetRevision) {
-      say("Target changed. Preview the current criteria to start a watch.");
-      return;
-    }
-    renderPreview(result.items);
-    const suggestion = select("#search-suggestion");
-    suggestion.replaceChildren();
-    suggestion.hidden = !result.suggested_keywords;
+  formData.set("check_spelling", "1");
+  suggestion.hidden = true;
+  run(watchButton, async () => {
+    say("Checking current listings before starting your watch.");
+    const result = await api("/api/watch", formData);
     if (result.suggested_keywords) {
-      const useSuggestion = node("button", `Use “${result.suggested_keywords}”`);
+      if (target.elements.keywords.value.trim() !== formData.get("keywords").trim()) {
+        say("Keywords changed. Start tracking with the current keywords.");
+        return;
+      }
+      const useSuggestion = node("button", "Use " + result.suggested_keywords);
       useSuggestion.type = "button";
       useSuggestion.addEventListener("click", () => {
         target.elements.keywords.value = result.suggested_keywords;
-        target.elements.keywords.dispatchEvent(new Event("input", { bubbles: true }));
         target.requestSubmit();
       });
-      suggestion.append("eBay suggested a spelling. Use it or edit your keywords before starting a watch. ", useSuggestion);
+      suggestion.replaceChildren("eBay suggested a spelling. ", useSuggestion);
+      suggestion.hidden = false;
+      say("Choose the suggested keywords or edit your search to continue.");
+      return;
     }
-    previewCurrent = !result.suggested_keywords;
-    watchButton.disabled = !previewCurrent;
-    const count = result.items.length;
-    say(`${count} ${count === 1 ? "listing" : "listings"} returned. Only confirmed new matches can trigger an alert.`);
-  });
-});
-
-watchButton.addEventListener("click", () => {
-  if (!previewCurrent || !target.reportValidity()) return;
-  run(watchButton, async () => {
-    say("Recording current listings as the baseline…");
-    await api("/api/watch", new FormData(target));
-    previewCurrent = false;
     say("Watch started. You can close this tab now.");
     await refresh();
   });

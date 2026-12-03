@@ -224,7 +224,7 @@ class Watcher:
                 "reasons": reasons, "total": str(total) if total is not None else None,
                 "baseline": baseline}
 
-    def create(self, mode, target, image=None, owner=LOCAL_OWNER):
+    def create(self, mode, target, image=None, owner=LOCAL_OWNER, *, search_metadata=None):
         if not self.subscription(owner):
             raise ValueError("Enable desktop notifications before starting a watch.")
         with self.write_lock:
@@ -236,7 +236,12 @@ class Watcher:
                 raise ValueError(f"Stop an active {mode.lower()} watch before creating another.")
             started = now()
             if mode == "Live":
-                existing = self.browse.search(target, image)
+                if search_metadata is None:
+                    existing = self.browse.search(target, image)
+                else:
+                    existing = self.browse.search(target, image, preview_metadata=search_metadata)
+                    if search_metadata.get("suggested_keywords"):
+                        return None
                 first_at = datetime.now(timezone.utc) + timedelta(seconds=target.get("poll_seconds", POLL_SECONDS))
             else:
                 existing = [dict(demo_items()[0], listed=started)]
@@ -619,7 +624,9 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
     @app.post("/api/watch")
     def start_watch():
         target, image = target_from_form(request.form, request.files.get("image"))
-        return jsonify(id=watcher.create("Live", target, image, owner=g.owner))
+        metadata = {} if request.form.get("check_spelling") == "1" else None
+        watch_id = watcher.create("Live", target, image, owner=g.owner, search_metadata=metadata)
+        return jsonify(id=watch_id, **(metadata or {}))
 
     @app.post("/api/demo")
     def start_demo():

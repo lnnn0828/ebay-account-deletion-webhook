@@ -54,12 +54,12 @@
               {% endfor %}
             </select>
             <span id="interval-estimate" aria-live="polite"></span>
-            <span id="interval-limit">All watches, previews, and detail lookups share this app's {{ "{:,}".format(browse_budget) }}-request limit per 24 hours. Checks pause at the limit and resume automatically. New listings can only be found after eBay includes them in search results.</span>
+            <span id="interval-limit">All watches and detail lookups share this app's {{ "{:,}".format(browse_budget) }}-request limit per 24 hours. Checks pause at the limit and resume automatically. New listings can only be found after eBay includes them in search results.</span>
           </label>
           <div class="actions">
-            <button type="submit" id="preview-button">Preview matches</button>
-            <button type="button" id="watch-button" class="outline" disabled>Watch this item</button>
+            <button type="submit" id="watch-button">Start tracking</button>
           </div>
+          <p id="search-suggestion" hidden></p>
         </form>
       </section>
       <section id="watches-panel" class="panel">
@@ -67,12 +67,6 @@
         <div id="watches"><p>No watches yet.</p></div>
       </section>
     </div>
-    <section id="preview" class="panel" hidden>
-      <div class="heading"><h2>Preview matches</h2><span class="pill live">Live eBay</span></div>
-      <p>Review up to 50 recent listings per search method before starting a watch.</p>
-      <p id="search-suggestion" hidden></p>
-      <div class="results" id="preview-results"></div>
-    </section>
     <section id="activity" class="panel">
       <div class="heading"><h2>Watch activity</h2></div>
       <p id="activity-empty">New matches and listings that need review will appear here.</p>

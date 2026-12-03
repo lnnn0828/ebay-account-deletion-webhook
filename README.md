@@ -1,6 +1,6 @@
 # eBay Marketplace Account Deletion Webhook
 
-[Open Listing Watch](https://listing-watch.onrender.com/) to search live eBay listings without signing in or entering credentials. Bookmark this address or share it with your teammates. The site runs on Render and is accessible when the project owner's computer is off.
+[Open Listing Watch](https://listing-watch.onrender.com/) to track live eBay listings without signing in or entering credentials. Bookmark this address or share it with your teammates. The site runs on Render and is accessible when the project owner's computer is off.
 
 The [free Render service](https://render.com/docs/free#spinning-down-on-idle) sleeps after 15 minutes without incoming traffic. Opening the same link wakes it, which can take about a minute. Background listing checks pause while the service sleeps. Availability is subject to [Render's usage limits](https://render.com/docs/free#monthly-usage-limits).
 
@@ -81,7 +81,7 @@ Run the last command without `--connect` to preview interface changes without eB
 
 Open [Listing Watch](http://127.0.0.1:8765/) in Edge or Chrome. Select **Enable desktop notifications** and allow the browser prompt. Keep the Python process, browser, computer, and internet connection running. The browser's site permissions and the operating system's notification settings determine whether a received notification appears as a banner. There is no paid hosting or external AI dependency.
 
-Enter the eBay Production App ID and Cert ID at the hidden terminal prompts. The server also accepts `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` from its launch environment when started without `--connect`. Credentials stay in server memory. Add a US shipping ZIP code, a shipped budget, keywords or a reference photo, and any exact version, completeness, or exclusion phrases. Select **Preview matches** before **Watch this item**. Image searches send the resized reference photo to eBay. Watches and upload data live in the ignored `.watch-local/` folder. Change the interval or stop a watch from **Your watches**.
+Enter the eBay Production App ID and Cert ID at the hidden terminal prompts. The server also accepts `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` from its launch environment when started without `--connect`. Credentials stay in server memory. Add a US shipping ZIP code, a shipped budget, keywords or a reference photo, and any exact version, completeness, or exclusion phrases. Enable desktop notifications and select **Start tracking**. If eBay suggests a spelling, select the suggestion or edit your keywords. Image searches send the resized reference photo to eBay. Watches and upload data live in the ignored `.watch-local/` folder. Change the interval or stop a watch from **Your watches**.
 
 The default check interval is two minutes. Each watch can also use 30 seconds, one minute, five minutes, or ten minutes. Changing the interval keeps the existing baseline and deduplication records. The next check is scheduled after the preceding scan completes. The local server counts Browse requests for searches and details against a rolling budget of 4,500 calls per 24 hours and pauses when eBay returns HTTP 429. Other clients using the same eBay keyset may consume additional quota. Watches and previews share this local budget.
 
