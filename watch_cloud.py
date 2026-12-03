@@ -8,6 +8,7 @@ from threading import Thread
 import psycopg
 from psycopg.rows import dict_row
 
+from watch_favorites import Favorites
 from watch_local import Watcher, create_local_app
 from watch_matching import BrowseError
 
@@ -40,7 +41,13 @@ def create_app():
             yield PostgresConnection(connection)
 
     try:
-        watcher = Watcher(None, database=database)
+        redirect_name = os.environ.get("EBAY_WATCHLIST_RUNAME")
+        encryption_key = os.environ.get("EBAY_WATCHLIST_ENCRYPTION_KEY")
+        favorites = None
+        if redirect_name and encryption_key:
+            favorites = Favorites(database, os.environ["EBAY_CLIENT_ID"], os.environ["EBAY_CLIENT_SECRET"],
+                                  redirect_name, encryption_key.encode())
+        watcher = Watcher(None, database=database, favorites=favorites)
         watcher.browse.connect(os.environ["EBAY_CLIENT_ID"], os.environ["EBAY_CLIENT_SECRET"])
         session_key = watcher.server_setting("session_key", lambda: secrets.token_bytes(32))
     except BrowseError as error:

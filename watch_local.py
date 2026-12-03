@@ -25,6 +25,7 @@ from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 from werkzeug.serving import make_server
 
+from watch_favorites import FavoritesError
 from watch_matching import (Browse, BrowseError, BrowsePaused, amount, assess, close_image, demo_items,
                             demo_target, jpeg_image, now, published_after, words)
 
@@ -81,9 +82,10 @@ class BrowseBudget:
 
 
 class Watcher:
-    def __init__(self, folder, browse=None, transport=webpush, *, database=None):
+    def __init__(self, folder, browse=None, transport=webpush, *, database=None, favorites=None):
         self.folder = folder
         self.database = database
+        self.favorites = favorites
         if database is None:
             folder.mkdir(parents=True, exist_ok=True)
         self.browse = browse if browse is not None else Browse(BrowseBudget(self.db))
@@ -286,7 +288,7 @@ class Watcher:
     def process(self, watch, item, assessment, detected):
         with self.db() as db:
             active = db.execute("SELECT active FROM watches WHERE id = ?", (watch["id"],)).fetchone()
-            if not active["active"]:
+            if not active or not active["active"]:
                 return
             receipt = self.record(db, watch["id"], item, assessment, detected)
             if not receipt:
@@ -300,6 +302,11 @@ class Watcher:
                     return
             db.execute("UPDATE results SET push_status = ? WHERE receipt = ?", ("Sending", receipt))
         self.notify(watch["mode"], item, receipt, assessment[2], watch["owner_id"])
+        if watch["mode"] == "Live" and self.favorites:
+            try:
+                self.favorites.save(watch["owner_id"], item["id"])
+            except FavoritesError:
+                LOGGER.warning("A confirmed match could not be saved to the eBay Watchlist.")
 
     def notify(self, mode, item, receipt, total, owner):
         subscription = self.subscription(owner)
@@ -528,7 +535,46 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
     def home():
         return render_template("index.html", csrf=csrf_token(), intervals=POLL_OPTIONS,
                                default_interval=POLL_SECONDS, browse_budget=DAILY_BROWSE_BUDGET,
-                               shared=bool(shared_host and not public))
+                               shared=bool(shared_host and not public),
+                               favorites_enabled=bool(watcher.favorites),
+                               favorites_connected=watcher.favorites and watcher.favorites.connected(g.owner),
+                               favorites_message=session.pop("favorites_message", "") if watcher.favorites else "")
+
+    @app.post("/ebay/watchlist/connect")
+    def connect_watchlist():
+        if not watcher.favorites:
+            abort(404)
+        state = secrets.token_urlsafe(32)
+        session["favorites_state"] = (state, int(datetime.now(timezone.utc).timestamp()))
+        return redirect(watcher.favorites.consent_url(state), 303)
+
+    @app.get("/ebay/watchlist/callback")
+    def watchlist_callback():
+        if not watcher.favorites:
+            abort(404)
+        pending = session.pop("favorites_state", None)
+        code = request.args.get("code", "")
+        state = request.args.get("state", "").encode()
+        current = int(datetime.now(timezone.utc).timestamp())
+        if not pending or not secrets.compare_digest(state, pending[0].encode()) or not 0 <= current - pending[1] <= 600:
+            session["favorites_message"] = "The eBay authorization expired. Try connecting again."
+        elif not code or len(code) > 1024:
+            session["favorites_message"] = "Your eBay Watchlist was not connected."
+        else:
+            try:
+                watcher.favorites.connect(g.owner, code)
+                session["favorites_message"] = "Confirmed matches will be saved to your eBay Watchlist."
+            except FavoritesError as error:
+                session["favorites_message"] = str(error)
+        return redirect(url_for("home"), 303)
+
+    @app.post("/ebay/watchlist/disconnect")
+    def disconnect_watchlist():
+        if not watcher.favorites:
+            abort(404)
+        session.pop("favorites_state", None)
+        watcher.favorites.disconnect(g.owner)
+        return redirect(url_for("home"), 303)
 
     @app.route("/sign-in", methods=["GET", "POST"])
     def login():

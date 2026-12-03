@@ -1,2 +1,1 @@
 -r requirements-local.txt
-psycopg[binary]>=3.2,<4

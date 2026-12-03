@@ -170,7 +170,13 @@ def create_app(config=None, *, get_key=None, store=None):
             def get_key(_key_id):
                 raise KeyServiceUnavailable
     if store is None:
-        store = MockRecordStore()
+        watch_database = os.environ.get("WATCH_ACCOUNT_DELETION_DATABASE_URL")
+        if watch_database:
+            from watch_favorites import FavoritesDeletionStore
+
+            store = FavoritesDeletionStore(watch_database)
+        else:
+            store = MockRecordStore()
 
     @app.get("/health")
     def health():

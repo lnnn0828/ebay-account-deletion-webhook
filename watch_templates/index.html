@@ -25,6 +25,17 @@
       <button id="push" class="outline" type="button">Enable desktop notifications</button>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
+    {% if favorites_enabled %}
+      <section class="panel" aria-labelledby="watchlist-heading">
+        <h2 id="watchlist-heading">eBay Watchlist</h2>
+        <p>Connect your account to automatically save new confirmed matches to your eBay Watchlist.</p>
+        {% if favorites_message %}<p role="status">{{ favorites_message }}</p>{% endif %}
+        <form method="post" action="{{ url_for('disconnect_watchlist' if favorites_connected else 'connect_watchlist') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="outline">{{ 'Disconnect eBay Watchlist' if favorites_connected else 'Connect eBay Watchlist' }}</button>
+        </form>
+      </section>
+    {% endif %}
     <div class="layout">
       <section id="target" class="panel">
         <div class="heading"><h2>New watch</h2></div>

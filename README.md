@@ -123,6 +123,17 @@ Create a separate Python web service on Render for Listing Watch. Keep the eBay 
 
 Render supplies `RENDER_EXTERNAL_HOSTNAME` automatically. The hosted app uses PostgreSQL to persist watches, alert history, browser subscriptions, session signing keys, and the shared Browse request budget across restarts. Existing local watches and browser subscriptions stay in the local installation. Visitors should enable notifications on the hosted address. Use one Gunicorn worker so the service runs one background scheduler. A free Render instance can sleep when idle. It wakes on incoming traffic, and background checks resume after startup. If the project needs checks during idle periods, use an always-on scheduler funded or provisioned separately.
 
+### Optional eBay Watchlist connection
+
+The hosted service can save each newly confirmed match to a buyer's eBay Watchlist after attempting to send the desktop alert. A buyer authorizes the application on eBay, and can disconnect from Listing Watch at any time. The server encrypts the refresh token and removes it on disconnect. Disconnecting leaves items already saved on eBay in place.
+
+1. Configure the existing account deletion webhook with `WATCH_ACCOUNT_DELETION_DATABASE_URL` pointing to the Listing Watch database. Deploy the webhook and verify that a signed deletion notification clears a test account's linked data before enabling account linking.
+2. In the eBay Production keyset's User Tokens settings, configure the OAuth accepted and declined URLs to end in `/ebay/watchlist/callback` on the Listing Watch HTTPS host. Copy the generated Production RuName to `EBAY_WATCHLIST_RUNAME` in the Listing Watch hosting dashboard.
+3. Generate a dedicated Fernet key using `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` in a private terminal and enter it as `EBAY_WATCHLIST_ENCRYPTION_KEY` in the Listing Watch hosting dashboard. Preserve the key across restarts and deployments.
+4. Configure the Listing Watch Gunicorn access log to record only the URL path, using `--access-logformat '%(m)s %(U)s %(s)s'`, so callback query parameters stay out of application access logs. Verify the platform's logs also omit these parameters. Deploy the service and authorize a test buyer account to verify the Watchlist write.
+
+The connection controls appear when both Watchlist environment variables are present. Without them, buyers can continue to use desktop alerts.
+
 ## References
 
 - [eBay Marketplace User Account Deletion](https://developer.ebay.com/develop/guides/buy/marketplace-user-account-deletion)
