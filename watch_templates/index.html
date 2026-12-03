@@ -6,12 +6,12 @@
   <meta name="watch-token" content="{{ csrf }}">
   <title>Listing Watch</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
-  <script src="{{ url_for('static', filename='watch.js', v='fast-check') }}" defer></script>
+  <script src="{{ url_for('static', filename='watch.js', v='fast-check-history') }}" defer></script>
 </head>
 <body>
   <header class="top">
     <a class="brand" href="/">Listing Watch</a>
-    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#current-listings">Current listings</a><a href="#watches-panel">Your watches</a><a href="#activity">New listings</a><a href="{{ url_for('privacy') }}">Privacy</a></nav>
+    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#current-listings">Current listings</a><a href="#watches-panel">Your watches</a><a href="#fast-check-history">Fast check history</a><a href="#activity">New listings</a><a href="{{ url_for('privacy') }}">Privacy</a></nav>
     {% if shared %}
       <form class="account-action" method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -89,6 +89,16 @@
         <summary id="preview-other-summary">Other results</summary>
         <div class="results" id="preview-other-results"></div>
       </details>
+    </section>
+    <section id="fast-check-history" class="panel">
+      <div class="heading"><h2>Fast check history</h2></div>
+      <p id="fast-check-empty">Your fast checks will be recorded here.</p>
+      <div class="table-scroll">
+        <table id="fast-check-table" hidden>
+          <thead><tr><th scope="col">Search criteria</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col">Check interval</th><th scope="col">Status</th></tr></thead>
+          <tbody id="fast-check-results"></tbody>
+        </table>
+      </div>
     </section>
     <section id="activity" class="panel">
       <div class="heading"><h2>Newly listed items</h2></div>

@@ -58,7 +58,7 @@ button:disabled { opacity: .54; cursor: default; }
 .result img { width: 100%; height: 125px; object-fit: contain; background: #f3f5f2; border-radius: 5px; }
 .result .pill { justify-self: start; }
 .watch-row { display: grid; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
-.watch-controls { display: flex; align-items: center; gap: 10px; }
+.watch-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .watch-controls select { width: auto; max-width: 100%; font-size: .92rem; }
 .watch-row small { display: block; color: var(--muted); margin-top: 3px; }
 .table-scroll { overflow-x: auto; }

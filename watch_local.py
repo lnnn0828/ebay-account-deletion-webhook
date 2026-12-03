@@ -112,6 +112,12 @@ class Watcher:
                     push_status TEXT, receipt TEXT,
                     PRIMARY KEY (watch_id, item_id)
                 );
+                CREATE TABLE IF NOT EXISTS fast_check_history (
+                    watch_id INTEGER NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
+                    started_at TEXT NOT NULL, planned_end_at TEXT NOT NULL, stopped_at TEXT,
+                    interval_seconds INTEGER NOT NULL, criteria TEXT NOT NULL,
+                    PRIMARY KEY (watch_id, started_at)
+                );
                 CREATE TABLE IF NOT EXISTS user_alerts (
                     owner_id TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (owner_id, item_id)
                 );
@@ -298,6 +304,23 @@ class Watcher:
             db.execute("""UPDATE watches SET target = ?, next_at = ?
                           WHERE id = ? AND active = 1 AND owner_id = ?""",
                        (json.dumps(target), current.isoformat(), watch_id, owner))
+            db.execute("""INSERT INTO fast_check_history
+                          (watch_id, started_at, planned_end_at, interval_seconds, criteria)
+                          VALUES (?, ?, ?, ?, ?)""",
+                       (watch_id, current.isoformat(), target["fast_until"],
+                        FAST_CHECK_INTERVAL, json.dumps(target)))
+
+    def stop_watch(self, watch_id, owner=LOCAL_OWNER):
+        with self.write_lock, self.db() as db:
+            changed = db.execute("UPDATE watches SET active = 0 WHERE id = ? AND owner_id = ?",
+                                 (watch_id, owner))
+            if not changed.rowcount:
+                return False
+            stopped_at = now()
+            db.execute("""UPDATE fast_check_history SET stopped_at = ?
+                          WHERE watch_id = ? AND planned_end_at > ? AND stopped_at IS NULL""",
+                       (stopped_at, watch_id, stopped_at))
+            return True
 
     def record(self, db, watch_id, item, assessment, detected):
         report = self.report(item, assessment)
@@ -458,8 +481,13 @@ class Watcher:
                                      WHERE w.owner_id = ? AND ((w.mode = 'Live'
                                      AND r.decision IN ('Match', 'Needs review')) OR ?)
                                      ORDER BY r.detected DESC LIMIT 200""", (owner, developer)).fetchall()
+            fast_checks = db.execute("""SELECT h.started_at, h.planned_end_at, h.stopped_at,
+                                               h.interval_seconds, h.criteria
+                                        FROM fast_check_history h JOIN watches w ON w.id = h.watch_id
+                                        WHERE w.owner_id = ? ORDER BY h.started_at DESC LIMIT 30""", (owner,)).fetchall()
         return {"connected": bool(self.browse.credentials), "subscribed": bool(self.subscription(owner)),
                 "watches": [{**dict(row), "target": json.loads(row["target"])} for row in watches],
+                "fast_checks": [{**dict(row), "criteria": json.loads(row["criteria"])} for row in fast_checks],
                 "results": [{**dict(row), "item": json.loads(row["item"])} for row in results]}
 
 
@@ -725,11 +753,8 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
 
     @app.post("/api/watch/<int:watch_id>/stop")
     def stop_watch(watch_id):
-        with watcher.db() as db:
-            changed = db.execute("UPDATE watches SET active = 0 WHERE id = ? AND owner_id = ?",
-                                 (watch_id, g.owner))
-            if not changed.rowcount:
-                abort(404)
+        if not watcher.stop_watch(watch_id, g.owner):
+            abort(404)
         return "", 204
 
     return app

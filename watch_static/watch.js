@@ -120,8 +120,40 @@ function timeCell(value) {
   return cell;
 }
 
+function renderFastChecks(checks, current) {
+  const table = select("#fast-check-results");
+  select("#fast-check-table").hidden = !checks.length;
+  select("#fast-check-empty").hidden = Boolean(checks.length);
+  table.replaceChildren();
+  for (const check of checks) {
+    const row = node("tr");
+    const { keywords, budget, zip, version, completeness, exclude, has_image } = check.criteria;
+    const criteria = node("td", keywords || "Reference photo");
+    const details = [`Up to ${currency.format(budget)} shipped`, `ZIP ${zip}`];
+    if (keywords && has_image) details.push("Reference photo");
+    if (version) details.push(`Version: ${version}`);
+    if (completeness) details.push(`Must include: ${completeness}`);
+    if (exclude?.length) details.push(`Exclude: ${exclude.join(", ")}`);
+    criteria.append(node("small", details.join(" · ")));
+    const started = new Date(check.started_at);
+    const time = node("time", started.toLocaleString());
+    time.dateTime = check.started_at;
+    const date = node("td");
+    date.append(time);
+    const end = Date.parse(check.stopped_at || check.planned_end_at);
+    const running = !check.stopped_at && current < end;
+    const elapsed = Math.max(0, Math.floor((Math.min(current, end) - started) / 1000));
+    const duration = `${Math.floor(elapsed / 60)}m ${String(elapsed % 60).padStart(2, "0")}s`;
+    row.append(criteria, date, node("td", duration), node("td", `Every ${check.interval_seconds} seconds`),
+      node("td", running ? "Running" : check.stopped_at ? "Stopped early" : "Ended"));
+    table.append(row);
+  }
+}
+
 function renderStatus(status) {
-  const fastWatch = status.watches.find((watch) => watch.active && Date.parse(watch.target.fast_until) > Date.now());
+  const current = Date.now();
+  renderFastChecks(status.fast_checks || [], current);
+  const fastWatch = status.watches.find((watch) => watch.active && Date.parse(watch.target.fast_until) > current);
   const signature = JSON.stringify([status, fastWatch?.id]);
   if (signature === stateSignature) return;
   stateSignature = signature;
@@ -172,13 +204,17 @@ function renderStatus(status) {
       const controls = node("div", undefined, "watch-controls");
       controls.append(interval);
       if (watch.mode === "Live") {
-        const fast = node("button", "Fast check (5 min)", "outline");
+        const fast = node("button", fastEnd ? "Fast check in progress" : "Fast check (5 min)", "outline");
         fast.disabled = Boolean(fastWatch);
-        fast.addEventListener("click", () => run(fast, async () => {
-          await api(`/api/watch/${watch.id}/fast-check`, {});
-          say("Fast check started. The regular interval resumes automatically.");
-          await refresh();
-        }));
+        fast.addEventListener("click", async () => {
+          fast.textContent = "Starting fast check…";
+          await run(fast, async () => {
+            await api(`/api/watch/${watch.id}/fast-check`, {});
+            say("Fast check started. The regular interval resumes automatically.");
+            await refresh();
+          });
+          if (fast.isConnected) fast.textContent = "Fast check (5 min)";
+        });
         controls.append(fast);
       }
       controls.append(stop);
