@@ -514,7 +514,8 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
         if request.endpoint not in {"static", "service_worker"}:
             response.headers["Cache-Control"] = "no-store"
         if shared_host:
-            response.headers["Referrer-Policy"] = "no-referrer"
+            # Same-origin form submissions need an Origin header for CSRF validation.
+            response.headers["Referrer-Policy"] = "same-origin" if request.endpoint == "home" else "no-referrer"
             response.headers["X-Frame-Options"] = "DENY"
         return response
 
