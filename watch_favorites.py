@@ -51,8 +51,10 @@ class Favorites:
         root = ElementTree.Element(f"{call}Request", xmlns=NS[1:-1])
         for name, value in fields.items():
             ElementTree.SubElement(root, name).text = value
+        body = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True,
+                                    short_empty_elements=False)
         try:
-            response = requests.post(f"{API}/ws/api.dll", data=ElementTree.tostring(root), headers={
+            response = requests.post(f"{API}/ws/api.dll", data=body, headers={
                 "Content-Type": "text/xml",
                 "X-EBAY-API-CALL-NAME": call,
                 "X-EBAY-API-IAF-TOKEN": access_token,
