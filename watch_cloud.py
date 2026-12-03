@@ -34,6 +34,7 @@ def create_app():
         raise RuntimeError(f"Configure the cloud service environment variables: {missing}.")
     pool = ConnectionPool(
         os.environ["DATABASE_URL"], min_size=0, max_size=6, timeout=10,
+        check=ConnectionPool.check_connection,
         kwargs={"row_factory": dict_row, "connect_timeout": 8},
         open=False, name="listing-watch",
     )
