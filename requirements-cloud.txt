@@ -1,2 +1,2 @@
 -r requirements-local.txt
-psycopg[binary,pool]>=3.2,<4
+psycopg[binary]>=3.2,<4
