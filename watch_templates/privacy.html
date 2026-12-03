@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy | Listing Watch</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
+</head>
+<body>
+  <header class="top"><a class="brand" href="/">Listing Watch</a></header>
+  <main>
+    <section class="panel">
+      <h1>Privacy</h1>
+      <p>Listing Watch is a class project that checks eBay for listings matching criteria you choose.</p>
+      <h2>Watches and desktop notifications</h2>
+      <p>We store watch settings, reference photos you upload, listing matches, and delivery history in the project's database. A browser cookie keeps your watches associated with your browser. We send search criteria, a shipping ZIP code, and any resized reference photo to eBay to find listings. If you enable notifications, we store your browser's push subscription and send listing alerts through its push service.</p>
+      <h2>Optional eBay Watchlist</h2>
+      <p>When you connect your eBay account, you sign in on eBay and authorize the app there. We store an encrypted refresh token and a hashed eBay account identifier. We use the token to save confirmed matches to your eBay Watchlist. Select Disconnect eBay Watchlist to remove the stored refresh token and stop future automatic saves. Items already saved on eBay remain there.</p>
+      <p>We use the hashed identifier to match eBay account deletion notices to linked records and remove them. Stopped watches, match history, and notification subscriptions may remain in our database until deletion. You can stop individual watches in Listing Watch or turn off browser notifications in your browser settings.</p>
+      <p>Drafted with AI assistance.</p>
+    </section>
+  </main>
+</body>
+</html>

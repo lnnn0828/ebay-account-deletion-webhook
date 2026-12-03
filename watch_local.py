@@ -540,6 +540,10 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
                                favorites_connected=watcher.favorites and watcher.favorites.connected(g.owner),
                                favorites_message=session.pop("favorites_message", "") if watcher.favorites else "")
 
+    @app.get("/privacy")
+    def privacy():
+        return render_template("privacy.html")
+
     @app.post("/ebay/watchlist/connect")
     def connect_watchlist():
         if not watcher.favorites:
