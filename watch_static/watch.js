@@ -64,9 +64,9 @@ async function run(button, action) {
   }
 }
 
-function listingTitle(item) {
-  if (!item.url) return node("span", item.title);
-  const link = node("a", item.title);
+function listingTitle(item, label = item.title) {
+  if (!item.url) return node("span", label);
+  const link = node("a", label);
   link.href = item.url;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
@@ -121,7 +121,8 @@ function timeCell(value) {
 }
 
 function renderStatus(status) {
-  const signature = JSON.stringify(status);
+  const fastWatch = status.watches.find((watch) => watch.active && Date.parse(watch.target.fast_until) > Date.now());
+  const signature = JSON.stringify([status, fastWatch?.id]);
   if (signature === stateSignature) return;
   stateSignature = signature;
   select("#push").textContent = status.subscribed && window.Notification?.permission === "granted"
@@ -135,7 +136,10 @@ function renderStatus(status) {
     const row = node("div", undefined, "watch-row");
     const title = node("div", undefined, "meta");
     const next = new Date(watch.next_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
-    const stage = watch.active ? `Next check around ${next}` : "Stopped";
+    const fastEnd = fastWatch?.id === watch.id
+      ? new Date(watch.target.fast_until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
+      : "";
+    const stage = watch.active ? `Next check around ${next}${fastEnd ? ` · Fast check until ${fastEnd}` : ""}` : "Stopped";
     title.append(node("strong", watch.target.keywords || "Reference photo"),
       node("small", watch.active && watch.error ? `${watch.error} ${stage}.` : stage));
     row.append(title);
@@ -166,7 +170,18 @@ function renderStatus(status) {
         await refresh();
       }));
       const controls = node("div", undefined, "watch-controls");
-      controls.append(interval, stop);
+      controls.append(interval);
+      if (watch.mode === "Live") {
+        const fast = node("button", "Fast check (5 min)", "outline");
+        fast.disabled = Boolean(fastWatch);
+        fast.addEventListener("click", () => run(fast, async () => {
+          await api(`/api/watch/${watch.id}/fast-check`, {});
+          say("Fast check started. The regular interval resumes automatically.");
+          await refresh();
+        }));
+        controls.append(fast);
+      }
+      controls.append(stop);
       row.append(controls, estimate);
     }
     watches.append(row);
@@ -180,6 +195,11 @@ function renderStatus(status) {
     const listing = node("td");
     listing.append(listingTitle(item));
     if (item.total !== null) listing.append(node("small", `${currency.format(item.total)} shipped`));
+    if (item.decision === "Match" && item.url) {
+      const link = node("small");
+      link.append(listingTitle(item, "Open on eBay"));
+      listing.append(link);
+    }
     const decision = node("td");
     decision.append(pill(item.decision), node("small", item.reasons.join(" ")));
     const alert = item.decision !== "Match" ? "No alert" : shown ? "Shown" : sent ? "Sent"

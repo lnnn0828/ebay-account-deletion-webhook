@@ -34,6 +34,8 @@ SHARE_PORT = 8766
 LOCAL_OWNER = "local"
 POLL_SECONDS = 120
 POLL_OPTIONS = {30: "30 seconds", 60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes"}
+FAST_CHECK_INTERVAL = 5
+FAST_CHECK_DURATION = timedelta(minutes=5)
 DAILY_BROWSE_BUDGET = 4_500
 DEMO_INTERVAL = 6
 DEMO_DELAY = 15
@@ -268,9 +270,34 @@ class Watcher:
                 raise ValueError("This watch is no longer active.")
             target = json.loads(row["target"])
             target["poll_seconds"] = interval
-            next_at = datetime.now(timezone.utc) + timedelta(seconds=interval)
+            current = datetime.now(timezone.utc)
+            next_at = self.next_live_check(target, current)
             db.execute("UPDATE watches SET target = ?, next_at = ? WHERE id = ?",
                        (json.dumps(target), next_at.isoformat(), watch_id))
+
+    @staticmethod
+    def next_live_check(target, current):
+        fast_next_at = current + timedelta(seconds=FAST_CHECK_INTERVAL)
+        fast_until = target.get("fast_until")
+        if fast_until and fast_next_at < datetime.fromisoformat(fast_until):
+            return fast_next_at
+        return current + timedelta(seconds=target.get("poll_seconds", POLL_SECONDS))
+
+    def start_fast_check(self, watch_id, owner=LOCAL_OWNER):
+        with self.write_lock, self.db() as db:
+            watches = db.execute("""SELECT id, target FROM watches
+                                   WHERE active = 1 AND mode = 'Live' AND owner_id = ?""", (owner,)).fetchall()
+            targets = {row["id"]: json.loads(row["target"]) for row in watches}
+            if watch_id not in targets:
+                raise ValueError("This watch is no longer active.")
+            current = datetime.now(timezone.utc)
+            if any(target.get("fast_until", "") > current.isoformat() for target in targets.values()):
+                raise ValueError("A fast check is already running.")
+            target = targets[watch_id]
+            target["fast_until"] = (current + FAST_CHECK_DURATION).isoformat()
+            db.execute("""UPDATE watches SET target = ?, next_at = ?
+                          WHERE id = ? AND active = 1 AND owner_id = ?""",
+                       (json.dumps(target), current.isoformat(), watch_id, owner))
 
     def record(self, db, watch_id, item, assessment, detected):
         report = self.report(item, assessment)
@@ -391,7 +418,6 @@ class Watcher:
             for watch in watches:
                 target = json.loads(watch["target"])
                 error = None
-                delay = DEMO_INTERVAL if watch["mode"] == "Demo" else target.get("poll_seconds", POLL_SECONDS)
                 retry_at = None
                 try:
                     if watch["mode"] == "Demo":
@@ -406,7 +432,9 @@ class Watcher:
                     LOGGER.exception("Watch cycle failed.")
                     error = "The last check failed. The watch will try again."
                 finally:
-                    next_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+                    current = datetime.now(timezone.utc)
+                    next_at = (current + timedelta(seconds=DEMO_INTERVAL) if watch["mode"] == "Demo"
+                               else self.next_live_check(target, current))
                     if retry_at:
                         next_at = max(retry_at, next_at)
                     with self.db() as db:
@@ -688,6 +716,11 @@ def create_local_app(watcher, *, developer=False, shared_host=None, session_key=
     @app.post("/api/watch/<int:watch_id>/interval")
     def change_interval(watch_id):
         watcher.change_interval(watch_id, poll_seconds(request.get_json().get("poll_seconds")), g.owner)
+        return "", 204
+
+    @app.post("/api/watch/<int:watch_id>/fast-check")
+    def start_fast_check(watch_id):
+        watcher.start_fast_check(watch_id, g.owner)
         return "", 204
 
     @app.post("/api/watch/<int:watch_id>/stop")
