@@ -57,12 +57,18 @@ class Favorites:
                 "X-EBAY-API-CALL-NAME": call,
                 "X-EBAY-API-IAF-TOKEN": access_token,
                 "X-EBAY-API-SITEID": "0",
-                "X-EBAY-API-COMPATIBILITY-LEVEL": "1457",
+                "X-EBAY-API-COMPATIBILITY-LEVEL": "1489",
             }, timeout=5, allow_redirects=False)
             if response.status_code == 200:
                 result = ElementTree.fromstring(response.content)
                 if result.findtext(f"{NS}Ack") in {"Success", "Warning"}:
                     return result
+                codes = [error.findtext(f"{NS}ErrorCode", "") for error in result.findall(f"{NS}Errors")]
+                safe_codes = [code for code in codes if re.fullmatch(r"[0-9]{1,12}", code)]
+                if safe_codes:
+                    raise FavoritesError(f"eBay rejected {call} (error {', '.join(safe_codes[:3])}).")
+            else:
+                raise FavoritesError(f"eBay returned HTTP {response.status_code} for {call}.")
         except (requests.RequestException, ElementTree.ParseError):
             pass
         raise FavoritesError("eBay could not complete the Watchlist request.")
@@ -71,7 +77,7 @@ class Favorites:
         tokens = self.exchange(grant_type="authorization_code", code=code, redirect_uri=self.redirect_name)
         if not tokens.get("access_token") or not tokens.get("refresh_token"):
             raise FavoritesError("eBay did not return Watchlist credentials.")
-        profile = self.trading("GetUser", tokens["access_token"], {})
+        profile = self.trading("GetUser", tokens["access_token"], {"DetailLevel": "ReturnSummary"})
         identifier = profile.findtext(f"{NS}User/{NS}EIASToken")
         if not identifier:
             raise FavoritesError("eBay did not return an account identifier.")
