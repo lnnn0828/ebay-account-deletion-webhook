@@ -6,12 +6,12 @@
   <meta name="watch-token" content="{{ csrf }}">
   <title>Listing Watch</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
-  <script src="{{ url_for('static', filename='watch.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='watch.js', v='current-listings') }}" defer></script>
 </head>
 <body>
   <header class="top">
     <a class="brand" href="/">Listing Watch</a>
-    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#watches-panel">Your watches</a><a href="#activity">Activity</a><a href="{{ url_for('privacy') }}">Privacy</a></nav>
+    <nav aria-label="Page sections"><a href="#target">New watch</a><a href="#current-listings">Current listings</a><a href="#watches-panel">Your watches</a><a href="#activity">New listings</a><a href="{{ url_for('privacy') }}">Privacy</a></nav>
     {% if shared %}
       <form class="account-action" method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -65,10 +65,11 @@
               {% endfor %}
             </select>
             <span id="interval-estimate" aria-live="polite"></span>
-            <span id="interval-limit">All watches and detail lookups share this app's {{ "{:,}".format(browse_budget) }}-request limit per 24 hours. Checks pause at the limit and resume automatically. New listings can only be found after eBay includes them in search results.</span>
+            <span id="interval-limit">Watches, previews, and detail lookups share this app's {{ "{:,}".format(browse_budget) }}-request limit per 24 hours. Checks pause at the limit and resume automatically. New listings can only be found after eBay includes them in search results.</span>
           </label>
           <div class="actions">
             <button type="submit" id="watch-button">Start tracking</button>
+            <button type="button" id="preview-button" class="outline">Preview current listings</button>
           </div>
           <p id="search-suggestion" hidden></p>
         </form>
@@ -78,9 +79,19 @@
         <div id="watches"><p>No watches yet.</p></div>
       </section>
     </div>
+    <section id="current-listings" class="panel">
+      <div class="heading"><h2>Current listings preview</h2></div>
+      <p>Check up to 50 current eBay listings per search method. Previewing does not start a watch or send alerts.</p>
+      <p id="preview-summary" role="status">Select Preview current listings to see results.</p>
+      <div class="results" id="preview-results"></div>
+      <details id="preview-other" hidden>
+        <summary id="preview-other-summary">Other results</summary>
+        <div class="results" id="preview-other-results"></div>
+      </details>
+    </section>
     <section id="activity" class="panel">
-      <div class="heading"><h2>Watch activity</h2></div>
-      <p id="activity-empty">New matches and listings that need review will appear here.</p>
+      <div class="heading"><h2>Newly listed items</h2></div>
+      <p id="activity-empty">New matches and listings that need review will appear here after you start tracking.</p>
       <div class="table-scroll">
         <table id="activity-table" hidden>
           <thead><tr><th scope="col">Listing</th><th scope="col">Result</th><th scope="col">Found</th><th scope="col">Alert</th></tr></thead>

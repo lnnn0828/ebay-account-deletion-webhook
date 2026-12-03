@@ -78,6 +78,35 @@ function pill(decision) {
   return node("span", decision, `pill ${style[decision] || ""}`);
 }
 
+function previewCard(item) {
+  const card = node("article", undefined, "result");
+  if (item.image) {
+    const image = node("img");
+    image.src = item.image;
+    image.alt = "";
+    image.loading = "lazy";
+    card.append(image);
+  }
+  const title = node("h3");
+  title.append(listingTitle(item));
+  const cost = item.total === null ? "Shipped total unknown" : `${currency.format(item.total)} shipped`;
+  card.append(title, pill(item.decision), node("p", cost, "small"),
+    node("p", item.reasons.join(" "), "small"));
+  return card;
+}
+
+function renderPreview(items, summary) {
+  const matches = items.filter((item) => item.decision === "Match");
+  const others = items.filter((item) => item.decision !== "Match");
+  select("#preview-summary").textContent = summary;
+  select("#preview-results").replaceChildren(...matches.map(previewCard));
+  const details = select("#preview-other");
+  details.open = false;
+  details.hidden = !others.length;
+  select("#preview-other-summary").textContent = `Other results (${others.length})`;
+  select("#preview-other-results").replaceChildren(...others.map(previewCard));
+}
+
 function timeCell(value) {
   const cell = node("td");
   if (!value) {
@@ -165,9 +194,14 @@ async function refresh() {
 }
 
 const suggestion = select("#search-suggestion");
-target.addEventListener("input", () => {
+let previewRevision = 0;
+target.addEventListener("input", (event) => {
   updateIntervalEstimate();
   suggestion.hidden = true;
+  if (event.target.name !== "poll_seconds") {
+    previewRevision++;
+    renderPreview([], "Select Preview current listings to check these criteria.");
+  }
 });
 
 target.elements.image.addEventListener("change", () => {
@@ -176,6 +210,24 @@ target.elements.image.addEventListener("change", () => {
 });
 
 target.elements.poll_seconds.addEventListener("change", updateIntervalEstimate);
+
+select("#preview-button").addEventListener("click", (event) => {
+  if (!target.reportValidity()) return;
+  const formData = new FormData(target);
+  const revision = previewRevision;
+  run(event.currentTarget, async () => {
+    renderPreview([], "Checking current eBay listings.");
+    try {
+      const result = await api("/api/preview", formData);
+      if (revision !== previewRevision) return;
+      const count = result.items.filter((item) => item.decision === "Match").length;
+      const query = result.suggested_keywords ? ` eBay searched for “${result.suggested_keywords}”.` : "";
+      renderPreview(result.items, `${count} matches in ${result.items.length} current listings checked.${query}`);
+    } catch (error) {
+      if (revision === previewRevision) renderPreview([], error.message);
+    }
+  });
+});
 
 target.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -195,6 +247,7 @@ target.addEventListener("submit", (event) => {
       useSuggestion.type = "button";
       useSuggestion.addEventListener("click", () => {
         target.elements.keywords.value = result.suggested_keywords;
+        target.elements.keywords.dispatchEvent(new Event("input", { bubbles: true }));
         target.requestSubmit();
       });
       suggestion.replaceChildren("eBay suggested a spelling. ", useSuggestion);
