@@ -95,15 +95,17 @@ function previewCard(item) {
   return card;
 }
 
-function renderPreview(items, summary) {
-  const matches = items.filter((item) => item.decision === "Match");
-  const others = items.filter((item) => item.decision !== "Match");
+function renderPreview(items, summary, byPhoto = false) {
+  const primary = (item) => byPhoto ? item.source !== "Title and description search" : item.decision === "Match";
+  const matches = items.filter(primary);
+  const others = items.filter((item) => !primary(item));
+  select("#preview-heading").textContent = byPhoto ? "Visually similar listings" : "Current listings preview";
   select("#preview-summary").textContent = summary;
   select("#preview-results").replaceChildren(...matches.map(previewCard));
   const details = select("#preview-other");
   details.open = false;
   details.hidden = !others.length;
-  select("#preview-other-summary").textContent = `Other results (${others.length})`;
+  select("#preview-other-summary").textContent = `${byPhoto ? "Keyword-only results" : "Other results"} (${others.length})`;
   select("#preview-other-results").replaceChildren(...others.map(previewCard));
 }
 
@@ -264,8 +266,17 @@ target.addEventListener("input", (event) => {
   }
 });
 
+let thumbnailUrl;
 target.elements.image.addEventListener("change", () => {
-  select("#file-name").textContent = target.elements.image.files[0]?.name || "No photo selected";
+  const photo = target.elements.image.files[0];
+  select("#file-name").textContent = photo?.name || "No photo selected";
+  select("#preview-button").textContent = photo ? "Find similar on eBay" : "Preview current listings";
+  const thumbnail = select("#reference-thumbnail");
+  if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
+  thumbnail.removeAttribute("src");
+  thumbnailUrl = photo ? URL.createObjectURL(photo) : undefined;
+  if (thumbnailUrl) thumbnail.src = thumbnailUrl;
+  thumbnail.hidden = !photo;
   updateIntervalEstimate();
 });
 
@@ -274,17 +285,24 @@ target.elements.poll_seconds.addEventListener("change", updateIntervalEstimate);
 select("#preview-button").addEventListener("click", (event) => {
   if (!target.reportValidity()) return;
   const formData = new FormData(target);
+  const byPhoto = Boolean(target.elements.image.files.length);
   const revision = previewRevision;
   run(event.currentTarget, async () => {
-    renderPreview([], "Checking current eBay listings.");
+    renderPreview([], byPhoto ? "Looking for visually similar products on eBay." : "Checking current eBay listings.", byPhoto);
     try {
       const result = await api("/api/preview", formData);
       if (revision !== previewRevision) return;
       const count = result.items.filter((item) => item.decision === "Match").length;
       const query = result.suggested_keywords ? ` eBay searched for “${result.suggested_keywords}”.` : "";
-      renderPreview(result.items, `${count} matches in ${result.items.length} current listings checked.${query}`);
+      const visualCount = result.items.filter((item) => item.source !== "Title and description search").length;
+      const summary = byPhoto
+        ? visualCount ? `${visualCount} visually similar listings. Check the product details, price, and shipping before buying.`
+          : "eBay returned no visual matches. Try a clear photo with the product filling the frame."
+        : `${count} matches in ${result.items.length} current listings checked.${query}`;
+      renderPreview(result.items, summary, byPhoto);
+      if (byPhoto) select("#current-listings").scrollIntoView({ block: "start" });
     } catch (error) {
-      if (revision === previewRevision) renderPreview([], error.message);
+      if (revision === previewRevision) renderPreview([], error.message, byPhoto);
     }
   });
 });

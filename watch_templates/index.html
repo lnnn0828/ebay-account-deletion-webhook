@@ -6,7 +6,7 @@
   <meta name="watch-token" content="{{ csrf }}">
   <title>Listing Watch</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
-  <script src="{{ url_for('static', filename='watch.js', v='search-timing') }}" defer></script>
+  <script src="{{ url_for('static', filename='watch.js', v='visual-search') }}" defer></script>
 </head>
 <body>
   <header class="top">
@@ -41,9 +41,10 @@
         <div class="heading"><h2>New watch</h2></div>
         <form id="target-form" data-browse-budget="{{ browse_budget }}">
           <label>Keywords <input name="keywords" maxlength="100" placeholder="e.g. Haikyu Oikawa badge"></label>
-          <label class="upload">Reference photo <span>Optional if you entered keywords</span>
+          <label class="upload">Search by photo <span>Upload a product photo. Keywords are optional.</span>
             <input class="file-input" type="file" name="image" accept="image/jpeg,image/png,image/webp">
             <span class="file-picker"><span>Choose photo</span><span id="file-name">No photo selected</span></span>
+            <img id="reference-thumbnail" alt="Selected reference photo" width="108" height="108" style="object-fit: contain" hidden>
           </label>
           <div class="pair">
             <label>Budget incl. shipping (USD) <input name="budget" type="number" min="0.01" max="1000000" step="0.01" value="35.00" required></label>
@@ -81,7 +82,7 @@
       </section>
     </div>
     <section id="current-listings" class="panel">
-      <div class="heading"><h2>Current listings preview</h2></div>
+      <div class="heading"><h2 id="preview-heading">Current listings preview</h2></div>
       <p>Check up to 50 current eBay listings per search method. Previewing does not start a watch or send alerts.</p>
       <p id="preview-summary" role="status">Select Preview current listings to see results.</p>
       <div class="results" id="preview-results"></div>

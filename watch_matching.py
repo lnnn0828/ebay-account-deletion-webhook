@@ -214,7 +214,7 @@ class Browse:
         except (requests.RequestException, ValueError):
             raise BrowseError("Could not read the eBay Browse response.") from None
 
-    def search(self, target, image, count=50, *, preview_metadata=None):
+    def search(self, target, image, count=50, *, preview_metadata=None, visual_preview=False):
         query = {"limit": count, "sort": "newlyListed",
                  "filter": f'deliveryCountry:US,deliveryPostalCode:{target["zip"]}'}
         results = {}
@@ -230,13 +230,18 @@ class Browse:
             results.update((item["itemId"], normalize(item, "Title and description search"))
                            for item in data.get("itemSummaries", []))
         if image:
-            data = self.call("POST", "item_summary/search_by_image", target, params=query,
+            image_query = {key: value for key, value in query.items() if key != "sort"} if visual_preview else query
+            data = self.call("POST", "item_summary/search_by_image", target, params=image_query,
                              json={"image": base64.b64encode(image).decode("ascii")})
+            visual_results = {}
             for item in data.get("itemSummaries", []):
                 if item["itemId"] in results:
                     results[item["itemId"]]["source"] = "Text and image search"
                 else:
                     results[item["itemId"]] = normalize(item, "Image search")
+                visual_results[item["itemId"]] = results[item["itemId"]]
+            if visual_preview:
+                return list((visual_results | results).values())
         return list(results.values())
 
     def enrich(self, target, summary):

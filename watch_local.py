@@ -217,7 +217,7 @@ class Watcher:
 
     def preview(self, target, image):
         metadata = {}
-        items = self.browse.search(target, image, preview_metadata=metadata)
+        items = self.browse.search(target, image, preview_metadata=metadata, visual_preview=bool(image))
         if suggestion := metadata.get("suggested_keywords"):
             target = {**target, "keywords": suggestion}
         output = []
