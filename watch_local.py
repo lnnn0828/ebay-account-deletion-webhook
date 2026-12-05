@@ -245,9 +245,17 @@ class Watcher:
     def preview_items(self, target, image, items):
         output = []
         detailed = 0
+        keyword_candidate = None
+        if image and target["keywords"]:
+            keyword_candidate = next((item["id"] for item in items
+                                      if item["source"] == "Title and description search"
+                                      and assess(target, item)[0] != "Filtered out"), None)
         for item in items:
             reasons = assess(target, item)
-            if detailed < MAX_DETAIL_LOOKUPS and reasons[0] != "Filtered out":
+            limit = MAX_DETAIL_LOOKUPS - int(keyword_candidate is not None)
+            if item["id"] == keyword_candidate:
+                item = self.browse.enrich(target, item)
+            elif detailed < limit and reasons[0] != "Filtered out":
                 detailed += 1
                 item = self.browse.enrich(target, item)
             output.append(self.report(item, self.classify(target, item, image)))
