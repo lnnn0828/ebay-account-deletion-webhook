@@ -53,6 +53,14 @@ def jpeg_image(raw):
         picture.save(output, format="JPEG", quality=84)
         return output.getvalue()
 
+def alternate_image_orientations(reference):
+    with Image.open(BytesIO(reference)) as photo:
+        for operation in (Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_270,
+                          Image.Transpose.ROTATE_180, Image.Transpose.FLIP_LEFT_RIGHT):
+            output = BytesIO()
+            photo.transpose(operation).save(output, format="JPEG", quality=84)
+            yield output.getvalue()
+
 
 def safe_url(value, domain):
     parsed = urlsplit(value)

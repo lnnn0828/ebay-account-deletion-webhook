@@ -26,7 +26,7 @@ from pywebpush import WebPushException, webpush
 from werkzeug.serving import make_server
 
 from watch_favorites import FavoritesError
-from watch_matching import (Browse, BrowseError, BrowsePaused, amount, assess, close_image, demo_items,
+from watch_matching import (Browse, BrowseError, BrowsePaused, alternate_image_orientations, amount, assess, close_image, demo_items,
                             demo_target, jpeg_image, now, published_after, words)
 
 PORT = 8765
@@ -220,6 +220,29 @@ class Watcher:
         items = self.browse.search(target, image, preview_metadata=metadata, visual_preview=bool(image))
         if suggestion := metadata.get("suggested_keywords"):
             target = {**target, "keywords": suggestion}
+        output = self.preview_items(target, image, items)
+        if image and not any(item["decision"] == "Match" for item in output):
+            # Preserve the first response if eBay rejects an alternate orientation.
+            known = {item["id"] for item in output}
+            for alternate in alternate_image_orientations(image):
+                try:
+                    candidates = self.browse.search({**target, "keywords": ""}, alternate, visual_preview=True)
+                    fresh = [item for item in candidates if item["id"] not in known]
+                    checked = self.preview_items(target, image, fresh)
+                except BrowseError:
+                    break
+                matches = [item for item in checked if item["decision"] == "Match"]
+                if matches:
+                    output = matches + output + [item for item in checked if item["decision"] != "Match"]
+                    break
+                output.extend(checked)
+                known.update(item["id"] for item in checked)
+            visual = [item for item in output if item["source"] != "Title and description search"]
+            text_only = [item for item in output if item["source"] == "Title and description search"]
+            output = visual[:50] + text_only
+        return {"items": output, **metadata}
+
+    def preview_items(self, target, image, items):
         output = []
         detailed = 0
         for item in items:
@@ -228,7 +251,7 @@ class Watcher:
                 detailed += 1
                 item = self.browse.enrich(target, item)
             output.append(self.report(item, self.classify(target, item, image)))
-        return {"items": output, **metadata}
+        return output
 
     @staticmethod
     def report(item, assessment):
