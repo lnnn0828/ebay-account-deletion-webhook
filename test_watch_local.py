@@ -2,11 +2,14 @@ import json
 import re
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
 
 from watch_local import BrowseBudget, Watcher, create_local_app
-from watch_matching import BrowsePaused, assess, demo_items, demo_target
+from watch_matching import BrowsePaused, assess, close_image, demo_items, demo_target
 
 
 class LocalWatchTests(unittest.TestCase):
@@ -83,6 +86,30 @@ class LocalWatchTests(unittest.TestCase):
         listing = dict(demo_items()[1], description="Haikyu Tooru Oikawa badge. Not Concert Glitter. Complete set.")
         self.assertEqual(assess(target, listing)[0], "Needs review")
         self.assertEqual(assess(dict(target, has_image=True), demo_items()[1])[0], "Needs review")
+
+    def test_same_photo_matches_after_rotation_or_reflection(self):
+        photo = Image.new("RGB", (120, 80), "white")
+        draw = ImageDraw.Draw(photo)
+        draw.rectangle((5, 10, 44, 74), fill="navy")
+        draw.ellipse((63, 5, 112, 46), fill="red")
+
+        def jpeg(picture):
+            out = BytesIO()
+            picture.save(out, format="JPEG", quality=84)
+            return out.getvalue()
+
+        original = jpeg(photo)
+        url = "https://i.ebayimg.com/image.jpg"
+        with patch("watch_matching.requests.get") as download:
+            response = download.return_value.__enter__.return_value
+            response.status_code = 200
+            response.iter_content.return_value = [original]
+            for operation in Image.Transpose:
+                with self.subTest(operation=operation):
+                    self.assertTrue(close_image(jpeg(photo.transpose(operation)), url))
+            other = Image.new("RGB", photo.size, "black")
+            ImageDraw.Draw(other).rectangle((15, 10, 105, 60), fill="yellow")
+            self.assertFalse(close_image(jpeg(other), url))
 
     def test_foreign_origins_and_unsupported_push_hosts_are_rejected(self):
         response = self.client.post("/api/demo", headers={**self.headers, "Origin": "https://example.com"},

@@ -82,8 +82,11 @@ def close_image(reference, url):
             listing = ImageOps.pad(ImageOps.exif_transpose(listing).convert("RGB"), (64, 64), color="white")
             if min(ImageStat.Stat(photo).stddev[0] for photo in (original, listing)) < 15:
                 return False
-            difference = ImageStat.Stat(ImageChops.difference(original, listing)).mean
-            return sum(difference) / 3 <= 9
+            orientations = (listing, *(listing.transpose(operation) for operation in Image.Transpose))
+            return any(
+                sum(ImageStat.Stat(ImageChops.difference(original, orientation)).mean) / 3 <= 9
+                for orientation in orientations
+            )
     except (requests.RequestException, OSError, ValueError, Image.DecompressionBombError):
         return False
 
