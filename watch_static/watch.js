@@ -174,6 +174,10 @@ function renderStatus(status) {
     const stage = watch.active ? `Next check around ${next}${fastEnd ? ` · Fast check until ${fastEnd}` : ""}` : "Stopped";
     title.append(node("strong", watch.target.keywords || "Reference photo"),
       node("small", watch.active && watch.error ? `${watch.error} ${stage}.` : stage));
+    if (watch.searched_at) {
+      const checkedAt = new Date(watch.searched_at).toLocaleString();
+      title.append(node("small", `Last eBay search: ${checkedAt} · ${watch.candidates} candidates`));
+    }
     row.append(title);
     if (watch.active) {
       const interval = target.elements.poll_seconds.cloneNode(true);
@@ -240,7 +244,7 @@ function renderStatus(status) {
     decision.append(pill(item.decision), node("small", item.reasons.join(" ")));
     const alert = item.decision !== "Match" ? "No alert" : shown ? "Shown" : sent ? "Sent"
       : push_status === "Sending" ? "Sending…" : push_status?.startsWith("Already") ? "Already sent" : "Not delivered";
-    row.append(listing, decision, timeCell(detected), node("td", alert));
+    row.append(listing, decision, timeCell(item.listed), timeCell(detected), node("td", alert));
     table.append(row);
   }
 }

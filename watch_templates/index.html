@@ -6,7 +6,7 @@
   <meta name="watch-token" content="{{ csrf }}">
   <title>Listing Watch</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='watch.css') }}">
-  <script src="{{ url_for('static', filename='watch.js', v='fast-check-history') }}" defer></script>
+  <script src="{{ url_for('static', filename='watch.js', v='search-timing') }}" defer></script>
 </head>
 <body>
   <header class="top">
@@ -105,7 +105,7 @@
       <p id="activity-empty">New matches and listings that need review will appear here after you start tracking.</p>
       <div class="table-scroll">
         <table id="activity-table" hidden>
-          <thead><tr><th scope="col">Listing</th><th scope="col">Result</th><th scope="col">Found</th><th scope="col">Alert</th></tr></thead>
+          <thead><tr><th scope="col">Listing</th><th scope="col">Result</th><th scope="col">Listed on eBay</th><th scope="col">Found by Listing Watch</th><th scope="col">Alert</th></tr></thead>
           <tbody id="activity-results"></tbody>
         </table>
       </div>

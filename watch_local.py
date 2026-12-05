@@ -118,6 +118,10 @@ class Watcher:
                     interval_seconds INTEGER NOT NULL, criteria TEXT NOT NULL,
                     PRIMARY KEY (watch_id, started_at)
                 );
+                CREATE TABLE IF NOT EXISTS watch_search_status (
+                    watch_id INTEGER PRIMARY KEY REFERENCES watches(id) ON DELETE CASCADE,
+                    searched_at TEXT NOT NULL, candidates INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS user_alerts (
                     owner_id TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (owner_id, item_id)
                 );
@@ -390,6 +394,11 @@ class Watcher:
     def scan(self, watch, target):
         items = self.browse.search(target, watch["image"])
         detected = now()
+        with self.db() as db:
+            db.execute("""INSERT INTO watch_search_status (watch_id, searched_at, candidates)
+                          SELECT id, ?, ? FROM watches WHERE id = ?
+                          ON CONFLICT(watch_id) DO UPDATE SET searched_at = excluded.searched_at,
+                          candidates = excluded.candidates""", (detected, len(items), watch["id"]))
         detailed = 0
         deferred_error = None
         for item in items:
@@ -440,6 +449,7 @@ class Watcher:
                 watches = db.execute("SELECT * FROM watches WHERE active = 1 AND next_at <= ?", (now(),)).fetchall()
             for watch in watches:
                 target = json.loads(watch["target"])
+                check_started = datetime.now(timezone.utc)
                 error = None
                 retry_at = None
                 try:
@@ -456,8 +466,13 @@ class Watcher:
                     error = "The last check failed. The watch will try again."
                 finally:
                     current = datetime.now(timezone.utc)
-                    next_at = (current + timedelta(seconds=DEMO_INTERVAL) if watch["mode"] == "Demo"
-                               else self.next_live_check(target, current))
+                    if watch["mode"] == "Demo":
+                        next_at = current + timedelta(seconds=DEMO_INTERVAL)
+                    else:
+                        next_at = max(current, self.next_live_check(target, check_started))
+                        fast_until = target.get("fast_until")
+                        if fast_until and check_started.isoformat() < fast_until <= next_at.isoformat():
+                            next_at = max(current, check_started + timedelta(seconds=target.get("poll_seconds", POLL_SECONDS)))
                     if retry_at:
                         next_at = max(retry_at, next_at)
                     with self.db() as db:
@@ -473,9 +488,11 @@ class Watcher:
 
     def status(self, developer=False, owner=LOCAL_OWNER):
         with self.db() as db:
-            watches = db.execute("""SELECT id, mode, target, active, started, next_at, step, error
-                                    FROM watches WHERE owner_id = ? AND (mode = 'Live' OR ?)
-                                    ORDER BY id DESC LIMIT 30""", (owner, developer)).fetchall()
+            watches = db.execute("""SELECT w.id, w.mode, w.target, w.active, w.started, w.next_at,
+                                           w.step, w.error, s.searched_at, s.candidates
+                                    FROM watches w LEFT JOIN watch_search_status s ON w.id = s.watch_id
+                                    WHERE w.owner_id = ? AND (w.mode = 'Live' OR ?)
+                                    ORDER BY w.id DESC LIMIT 30""", (owner, developer)).fetchall()
             results = db.execute("""SELECT r.watch_id, r.item, r.detected, r.sent, r.shown, r.push_status, w.mode
                                      FROM results r JOIN watches w ON w.id = r.watch_id
                                      WHERE w.owner_id = ? AND ((w.mode = 'Live'
